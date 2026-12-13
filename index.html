@@ -385,6 +385,43 @@
       return 'insufficient_info';
     }
 
+    function hasSufficientContextForAnticipation(nature, allLower, notesCount) {
+      if (nature === 'active_problem') {
+        const isWaterLeak = /\b(vazamento|vazando|vaza|gotejando|molhando|infiltracao|alagando|caixa d'agua|caixa d agua|boia|registro)\b/.test(allLower);
+        if (isWaterLeak) {
+          return /\b(tampa|boia|registro|cano|conexao|fundo|lateral|rachadura|furo|laje|parede|chao|umidade|balde|fechar|fechei|desliguei)\b/.test(allLower);
+        }
+        return /\b(onde|quando|como|causa|risco|parou|afetando|medida|provisor|resolv)\b/.test(allLower) && notesCount >= 2;
+      }
+
+      if (nature === 'intention_project') {
+        const hasFirstFront = /\b(primeiro|comecar|iniciar|passo|foco|prioridade|hoje|semana|tempo|hora|horas|noite|folga|fim de semana|loja|servico|produto|oficina|venda|atendimento|cliente|orcamento|cadastro)\b/.test(allLower);
+        return notesCount >= 2 && hasFirstFront;
+      }
+
+      if (nature === 'commitment_responsibility') {
+        return /\b(hoje|amanha|semana|dia \d+|\d+\/\d+|caminho|passar|passo|rota|junto|mesmo trajeto|horario|manha|tarde|noite)\b/.test(allLower);
+      }
+
+      if (nature === 'future_situation') {
+        return /\b(levar|preparar|conferir|checar|agua|energia|luz|internet|chave|ferramenta|material|data|quando|amanha|semana)\b/.test(allLower) && notesCount >= 2;
+      }
+
+      if (nature === 'fabrication') {
+        return /\b(medida|medidas|peca|suporte|portao|calha|estrutura|falta|faltam|conferir|checar|caminho|passar|passo|prazo|cliente)\b/.test(allLower) && notesCount >= 2;
+      }
+
+      if (nature === 'doubt_concern') {
+        return /\b(porque|por que|como|quanto|custo|prazo|risco|opcao|opcoes|escolher|decidir)\b/.test(allLower) && notesCount >= 2;
+      }
+
+      if (nature === 'early_idea') {
+        return /\b(objetivo|para que|quem|cliente|teste|testar|validar|comecar|passo)\b/.test(allLower) && notesCount >= 2;
+      }
+
+      return false;
+    }
+
     function askOnce(thread, key, questionText) {
       if (!thread.askedQuestions.includes(key)) {
         thread.askedQuestions.push(key);
@@ -435,19 +472,24 @@
       const shortTitle = titleSource.length > 68 ? titleSource.slice(0, 65).trim() + '...' : titleSource;
       thread.title = shortTitle;
 
+      const enoughContext = hasSufficientContextForAnticipation(nature, allLower, allNotes.length);
+
       if (nature === 'active_problem') {
         const isWaterLeak = /\b(vazamento|vazando|vaza|gotejando|molhando|infiltracao|alagando|caixa d'agua|caixa d agua|boia|registro)\b/.test(allLower);
-        const hasDetails = isWaterLeak
-          ? /\b(tampa|boia|registro|cano|conexao|fundo|lateral|rachadura|furo|laje|parede|chao|umidade|balde|fechar|fechei|desliguei)\b/.test(allLower)
-          : /\b(onde|quando|como|causa|risco|parou|afetando|medida|provisor|resolv)\b/.test(allLower);
 
-        if (!hasDetails) {
-          const qKey = isWaterLeak ? 'leak_point_impact' : 'problem_details';
-          const qText = isWaterLeak
-            ? 'Onde está o vazamento e o que ele está molhando ou afetando agora?'
-            : 'Onde isso está acontecendo e qual impacto imediato você já percebeu?';
-          const asked = askOnce(thread, qKey, qText);
+        if (!enoughContext) {
+          const asked = askOnce(
+            thread,
+            isWaterLeak ? 'leak_point_impact' : 'problem_details',
+            isWaterLeak
+              ? 'Onde está o vazamento e o que ele está molhando ou afetando agora?'
+              : 'Onde isso está acontecendo e qual impacto imediato você já percebeu?'
+          );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Qual medida imediata já dá para tomar agora para conter o problema?'
+          };
         }
 
         const discovery = isWaterLeak
@@ -462,15 +504,17 @@
       }
 
       if (nature === 'intention_project') {
-        const hasFirstStep = /\b(primeiro|comecar|iniciar|passo|foco|prioridade|hoje|semana|tempo|hora|horas|clt|venda|producao|cadastro|orcamento)\b/.test(allLower);
-
-        if (!hasDetailsOrFirstStep(allLower, hasFirstStep)) {
+        if (!enoughContext) {
           const asked = askOnce(
             thread,
-            'project_first_step',
-            'Qual atividade desse projeto você pretende retomar ou executar primeiro?'
+            'project_first_part',
+            'Qual parte da empresa você pretende retomar primeiro?'
           );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Em quais horários ou dias da sua rotina você consegue dedicar atenção a essa frente?'
+          };
         }
 
         const hasTimeConstraint = /\b(clt|trabalho|emprego|tempo|hora|horas|noite|folga|fim de semana|pouco)\b/.test(allLower);
@@ -487,9 +531,8 @@
 
       if (nature === 'commitment_responsibility') {
         const isReadyItem = /\b(pronto|pronta|finalizado|concluido|acabado|feito)\b/.test(allLower);
-        const hasTimingOrRoute = /\b(hoje|amanha|semana|dia \d+|\d+\/\d+|caminho|passar|passo|rota|junto|mesmo trajeto|horario)\b/.test(allLower);
 
-        if (!hasTimingOrRoute) {
+        if (!enoughContext) {
           const asked = askOnce(
             thread,
             'commitment_timing_route',
@@ -498,6 +541,10 @@
               : 'Qual é o prazo ou momento previsto para cumprir esse compromisso?'
           );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'O que precisa estar separado antes para esse compromisso não atrasar?'
+          };
         }
 
         const discovery = isReadyItem
@@ -512,15 +559,17 @@
       }
 
       if (nature === 'future_situation') {
-        const hasPrepInfo = /\b(levar|preparar|conferir|checar|agua|energia|luz|internet|chave|ferramenta|material|data|quando|amanha|semana)\b/.test(allLower);
-
-        if (!hasPrepInfo) {
+        if (!enoughContext) {
           const asked = askOnce(
             thread,
             'future_what_matters',
             'O que nessa situação futura precisa ser conferido ou preparado antes?'
           );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Quando isso vai acontecer e o que pode falhar se ficar para a última hora?'
+          };
         }
 
         const discovery = 'Situação futura com pontos que podem exigir preparo antecipado conforme data, local ou necessidade.';
@@ -529,16 +578,41 @@
         return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Situação futura');
       }
 
-      if (nature === 'doubt_concern') {
-        const hasSpecificPoint = /\b(porque|por que|como|quanto|custo|prazo|risco|opcao|opcoes|escolher|decidir)\b/.test(allLower) && allNotes.join(' ').split(/\s+/).length >= 5;
+      if (nature === 'fabrication') {
+        if (!enoughContext) {
+          const asked = askOnce(
+            thread,
+            'fab_details',
+            'Qual medida, material ou conferência ainda está pendente nessa fabricação?'
+          );
+          if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Você já tem o que precisa para começar essa etapa ou falta conferir algo no local?'
+          };
+        }
 
-        if (!hasSpecificPoint) {
+        const hasRoute = /\b(passo|passar|caminho|perto|frente|rua|loja|cliente|ir la|de passagem|rota)\b/.test(allLower);
+        const discovery = 'Conferir medidas e pendências antes de executar reduz desperdício de material e retrabalho.';
+        const anticipation = hasRoute
+          ? 'Aproveite o trajeto já previsto para conferir o que falta antes de avançar na execução.'
+          : 'Feche as conferências e materiais pendentes antes de cortar ou montar.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Fabricação');
+      }
+
+      if (nature === 'doubt_concern') {
+        if (!enoughContext) {
           const asked = askOnce(
             thread,
             'doubt_specific_point',
             'Qual ponto específico está gerando dúvida ou preocupação agora?'
           );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Qual informação faltando ajudaria você a decidir com mais clareza?'
+          };
         }
 
         const discovery = 'Há uma dúvida ou preocupação que pede critério objetivo antes de tomar decisão.';
@@ -548,15 +622,17 @@
       }
 
       if (nature === 'early_idea') {
-        const hasGoal = /\b(objetivo|para que|quem|cliente|teste|testar|validar|comecar)\b/.test(allLower) && allNotes.join(' ').split(/\s+/).length >= 5;
-
-        if (!hasGoal) {
+        if (!enoughContext) {
           const asked = askOnce(
             thread,
             'idea_practical_purpose',
             'Qual resultado prático você quer testar ou alcançar com essa ideia primeiro?'
           );
           if (asked) return asked;
+          return {
+            kind: 'question',
+            text: 'Qual seria o menor teste possível para ver se essa ideia faz sentido na prática?'
+          };
         }
 
         const discovery = 'Ideia ainda inicial; avançar por um teste simples evita gastar energia montando tudo de uma vez.';
@@ -565,7 +641,6 @@
         return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Ideia inicial');
       }
 
-      // Sem informação suficiente: prioriza perguntar com clareza em vez de forçar antecipação genérica
       const isNotesOrganization = /\b(anotacao|anotacoes|nota|notas|organizar|bagunca|desorganizado)\b/.test(allLower);
       if (isNotesOrganization) {
         const asked = askOnce(
@@ -587,10 +662,6 @@
         kind: 'question',
         text: 'Qual parte disso você quer tratar primeiro agora?'
       };
-    }
-
-    function hasDetailsOrFirstStep(allLower, hasFirstStep) {
-      return hasFirstStep || /\b(loja|servico|produto|oficina|venda|atendimento|cliente)\b/.test(allLower);
     }
 
     function handleSend(event) {
@@ -841,7 +912,7 @@
               Descartar
             </button>
             ${s.status !== 'pendente' ? `
-              <button type="button" onclick="decideSuggestion('${s.id}', 'pendente', 'Sugestão reaberta.')" class="px-2 py-1 text-xs text-stone-500 hover:text-stone-800">
+              <button type="button" onclick="decideSuggestion('${s.id}', 'pendente', 'Sugestão reaberta.')" class="px-2.5 py-1 text-xs text-stone-500 hover:text-stone-800">
                 Reabrir
               </button>
             ` : ''}
