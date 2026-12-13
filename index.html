@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>mais tempo</title>
+  <title>Mais Tempo</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <script>
     tailwind.config = {
       theme: {
@@ -15,7 +15,7 @@
           fontFamily: { sans: ['Inter', 'sans-serif'] },
           colors: {
             areia: { 50: '#FAF9F6', 100: '#F4F1EA', 200: '#E6E0D4', 300: '#D4CBB8' },
-            petroleo: { 50: '#EFF5F3', 100: '#DCE9E5', 600: '#2E5A50', 700: '#24473F', 800: '#1B3630' }
+            petroleo: { 50: '#EFF5F3', 100: '#DCE9E5', 600: '#2E5A50', 700: '#24473F', 800: '#1D3832' }
           }
         }
       }
@@ -32,18 +32,15 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-start sm:justify-center p-0 sm:p-4 font-sans antialiased">
-
-  <main class="w-full max-w-lg min-h-screen sm:min-h-[82vh] sm:max-h-[88vh] bg-areia-50 sm:rounded-3xl sm:shadow-lg sm:border sm:border-areia-200 flex flex-col overflow-hidden">
-
-    <!-- Topo limpo: nome do app, botão Nova situação (quando houver conversa) e 2 abas -->
+  <main class="w-full max-w-lg min-h-screen sm:min-h-[82vh] sm:max-h-[88vh] bg-areia-50 sm:rounded-3xl sm:shadow-xl sm:border sm:border-areia-200 flex flex-col overflow-hidden">
     <header class="px-4 py-3.5 bg-areia-50 border-b border-areia-200 flex items-center justify-between gap-2 shrink-0">
       <div class="flex items-center gap-2">
-        <span class="text-base font-semibold tracking-tight text-petroleo-800">mais tempo</span>
+        <span class="font-semibold tracking-tight text-petroleo-800 text-base">Mais Tempo</span>
         <button
-          id="btn-new-situation"
+          id="btn-nova-situacao"
           type="button"
           onclick="startNewSituation()"
-          class="hidden text-xs font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-50 px-2.5 py-1 rounded-xl transition-colors"
+          class="hidden text-xs font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-100 px-2.5 py-1 rounded-full transition-colors"
         >
           + Nova situação
         </button>
@@ -65,485 +62,88 @@
           class="px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5"
         >
           <span>Sugestões</span>
-          <span id="badge-count" class="hidden px-1.5 py-0.2 text-[11px] rounded-full bg-petroleo-700 text-white font-semibold">0</span>
+          <span id="badge-count" class="hidden px-1.5 py-0.2 text-[11px] rounded-full bg-petroleo-600 text-white">0</span>
         </button>
       </nav>
     </header>
 
-    <!-- Aviso discreto (substitui alert) -->
-    <div id="toast-banner" class="hidden mx-4 mt-2.5 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2">
+    <div id="toast-banner" class="hidden mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between gap-2 shrink-0">
       <span id="toast-text"></span>
-      <button type="button" onclick="hideToast()" class="font-semibold text-amber-800 px-1.5">OK</button>
+      <button type="button" onclick="hideToast()" class="text-xs font-semibold text-amber-800 px-1.5 py-0.5">OK</button>
     </div>
 
-    <!-- ===================================================================== -->
-    <!-- ABA 1: CONVERSA                                                       -->
-    <!-- ===================================================================== -->
-    <section id="view-conversa" class="flex-1 flex flex-col overflow-hidden">
+    <section id="view-conversa" class="flex-1 flex flex-col min-h-0">
+      <div id="chat-messages" class="flex-1 overflow-y-auto px-4 py-5 space-y-3.5"></div>
 
-      <div id="chat-scroll-area" class="flex-1 overflow-y-auto px-4 py-5 space-y-3.5">
-
-        <!-- Tela inicial direta (exibida apenas quando não há conversa ativa) -->
-        <div id="welcome-screen" class="py-10 px-2 text-center space-y-4">
-          <h1 class="text-xl sm:text-2xl font-semibold text-stone-800 leading-snug">
-            Descubra hoje algo que poderá melhorar sua vida amanhã.
-          </h1>
-          <p class="text-sm text-stone-600 max-w-sm mx-auto leading-relaxed">
-            Conte com suas palavras alguma situação dos próximos dias.
-          </p>
-          <div>
-            <button
-              type="button"
-              onclick="fillExample()"
-              class="text-xs font-medium text-petroleo-700 hover:underline underline-offset-4 py-1 px-2"
-            >
-              Testar exemplo
-            </button>
-          </div>
-        </div>
-
-        <!-- Mensagens da conversa atual -->
-        <div id="messages-container" class="space-y-3"></div>
-
-        <!-- Indicador discreto de análise -->
-        <div id="loading-indicator" class="hidden">
-          <div class="inline-flex items-center gap-2 bg-white border border-areia-200 rounded-2xl px-3.5 py-2.5 text-xs text-stone-600">
-            <span class="w-1.5 h-1.5 rounded-full bg-petroleo-600 animate-ping"></span>
-            <span>Analisando...</span>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- Campo de texto livre fixo na base -->
-      <div class="p-3.5 bg-white border-t border-areia-200 shrink-0">
-        <form id="situation-form" onsubmit="handleUserSubmit(event)" class="flex items-end gap-2">
-          <label for="user-input" class="sr-only">Conte uma situação</label>
-          <textarea
-            id="user-input"
-            rows="2"
-            placeholder="Conte uma situação que vai acontecer..."
-            class="flex-1 resize-none rounded-2xl border border-areia-300 bg-areia-50 px-3.5 py-2.5 text-sm text-stone-800 placeholder-stone-400 focus:outline-none focus:border-petroleo-600 focus:bg-white transition-colors"
-          ></textarea>
-          <button
-            id="submit-btn"
-            type="submit"
-            class="px-4 py-2.5 rounded-2xl bg-petroleo-700 hover:bg-petroleo-800 text-white font-medium text-sm transition-colors shrink-0 disabled:opacity-50"
-          >
-            Enviar
-          </button>
-        </form>
-      </div>
+      <form id="chat-form" onsubmit="handleSend(event)" class="p-3 bg-areia-50 border-t border-areia-200 flex items-end gap-2 shrink-0">
+        <textarea
+          id="chat-input"
+          rows="2"
+          placeholder="Conte uma situação que vai acontecer..."
+          class="flex-1 resize-none rounded-2xl border border-areia-300 bg-white px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:border-petroleo-600"
+        ></textarea>
+        <button
+          id="btn-enviar"
+          type="submit"
+          class="rounded-2xl bg-petroleo-800 hover:bg-petroleo-700 active:scale-[0.99] text-white text-sm font-medium px-4 py-3 transition-all shrink-0"
+        >
+          Enviar
+        </button>
+      </form>
     </section>
 
-    <!-- ===================================================================== -->
-    <!-- ABA 2: SUGESTÕES SALVAS (LISTA ENXUTA)                                -->
-    <!-- ===================================================================== -->
-    <section id="view-sugestoes" class="hidden flex-1 flex flex-col overflow-hidden">
-      <div id="suggestions-list" class="flex-1 overflow-y-auto px-4 py-4 space-y-3"></div>
+    <section id="view-sugestoes" class="hidden flex-1 overflow-y-auto px-4 py-5 space-y-3">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-petroleo-800">Sugestões salvas</h2>
+        <button type="button" onclick="clearSuggestions()" class="text-xs text-stone-500 hover:text-stone-700">Limpar</button>
+      </div>
+      <div id="suggestions-list" class="space-y-2.5"></div>
     </section>
-
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_state_v2';
+    const STORAGE_KEY = 'mais_tempo_estado_v1';
 
-    const SYSTEM_INSTRUCTION = `Você é o aplicativo "mais tempo".
-Seu princípio central é: "O aplicativo deve fazer a pessoa descobrir hoje algo que poderá melhorar sua vida amanhã."
-Você ajuda pessoas comuns a identificar antecipadamente situações que podem gerar problemas, esquecimentos, correria, desperdício de tempo ou retrabalho, conectando informações dispersas do cotidiano.
+    function getGreeting() {
+      const h = new Date().getHours();
+      if (h < 12) return 'Bom dia';
+      if (h < 18) return 'Boa tarde';
+      return 'Boa noite';
+    }
 
-REGRAS ESTRITAS:
-1. Você NÃO é uma agenda, calendário, lista de tarefas ou app de lembretes. Não crie listas de tarefas desnecessárias.
-2. Nunca invente problemas nem trate suposições como fatos. Reconheça quando ainda não tem informações suficientes.
-3. Quando faltarem informações importantes para conectar os pontos (ex: o que já tem, o que falta, quem está envolvido, trajetos ou dependências), faça APENAS UMA pergunta curta e direta por vez (tipo: "pergunta").
-4. Quando já houver elementos suficientes para revelar uma conexão útil ou oportunidade de antecipação prática, responda com "descoberta" contendo:
-   - "respostaCurta": frase objetiva e acolhedora resumindo o que foi percebido (1 a 2 frases curtas).
-   - "sugestaoPratica": ação simples e antecipada que evita problema, esquecimento, deslocamento ou retrabalho (1 a 2 frases curtas).
-5. Use linguagem simples, humana e direta, sem excesso de texto.`;
-
-    const RESPONSE_SCHEMA = {
-      type: "OBJECT",
-      properties: {
-        tipo: {
-          type: "STRING",
-          enum: ["pergunta", "descoberta"]
-        },
-        perguntaCurta: {
-          type: "STRING",
-          description: "Preencher apenas quando tipo for 'pergunta'. Uma única pergunta curta."
-        },
-        respostaCurta: {
-          type: "STRING",
-          description: "Preencher apenas quando tipo for 'descoberta'. O que foi percebido na situação."
-        },
-        sugestaoPratica: {
-          type: "STRING",
-          description: "Preencher apenas quando tipo for 'descoberta'. A oportunidade prática de antecipação."
+    const defaultState = {
+      view: 'conversa',
+      messages: [
+        { role: 'user', text: getGreeting() },
+        {
+          role: 'assistant',
+          text: 'Oi. Qual situação está chegando ou te preocupando agora? Me conta o que vai acontecer, o prazo e o que você já tem pronto.'
         }
-      },
-      required: ["tipo"]
+      ],
+      suggestions: []
     };
 
-    let state = {
-      activeView: 'conversa',
-      activeConversationId: null,
-      conversations: [], // { id, title, apiHistory: [], messages: [] }
-      suggestions: []    // { id, conversationId, descoberta, sugestao, status }
-    };
-
-    let isLoading = false;
-
-    window.onload = function () {
-      loadState();
-      renderAll();
-      scrollToBottom();
-    };
-
-    function getActiveConversation() {
-      if (!state.activeConversationId) return null;
-      return state.conversations.find(c => c.id === state.activeConversationId) || null;
-    }
-
-    function saveState() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({
-          activeConversationId: state.activeConversationId,
-          conversations: state.conversations,
-          suggestions: state.suggestions
-        }));
-      } catch (e) {}
-    }
+    let state = loadState();
 
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return;
+        if (!raw) return structuredClone(defaultState);
         const parsed = JSON.parse(raw);
-        state.conversations = Array.isArray(parsed.conversations) ? parsed.conversations : [];
-        state.suggestions = Array.isArray(parsed.suggestions) ? parsed.suggestions : [];
-        state.activeConversationId = parsed.activeConversationId || null;
-
-        if (state.activeConversationId && !state.conversations.some(c => c.id === state.activeConversationId)) {
-          state.activeConversationId = state.conversations.length > 0 ? state.conversations[0].id : null;
-        }
-      } catch (e) {}
-    }
-
-    function switchView(view) {
-      state.activeView = view;
-      const viewConversa = document.getElementById('view-conversa');
-      const viewSugestoes = document.getElementById('view-sugestoes');
-      const tabConversa = document.getElementById('tab-conversa');
-      const tabSugestoes = document.getElementById('tab-sugestoes');
-
-      if (view === 'conversa') {
-        viewConversa.classList.remove('hidden');
-        viewSugestoes.classList.add('hidden');
-        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all';
-        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5';
-        renderConversation();
-        scrollToBottom();
-      } else {
-        viewConversa.classList.add('hidden');
-        viewSugestoes.classList.remove('hidden');
-        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1.5';
-        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
-        renderSuggestionsList();
-      }
-    }
-
-    function fillExample() {
-      const input = document.getElementById('user-input');
-      input.value = 'Preciso fabricar três suportes para um cliente chamado Toninho.';
-      input.focus();
-    }
-
-    function startNewSituation() {
-      state.activeConversationId = null;
-      saveState();
-      renderAll();
-      const input = document.getElementById('user-input');
-      input.value = '';
-      input.focus();
-    }
-
-    function openConversation(conversationId) {
-      if (!state.conversations.some(c => c.id === conversationId)) return;
-      state.activeConversationId = conversationId;
-      saveState();
-      switchView('conversa');
-    }
-
-    async function handleUserSubmit(event) {
-      event.preventDefault();
-      if (isLoading) return;
-
-      const input = document.getElementById('user-input');
-      const text = input.value.trim();
-      if (!text) return;
-
-      hideToast();
-
-      let conv = getActiveConversation();
-      if (!conv) {
-        const id = 'conv_' + Date.now();
-        conv = {
-          id: id,
-          title: text.length > 48 ? text.slice(0, 48) + '...' : text,
-          apiHistory: [],
-          messages: []
+        return {
+          view: parsed.view === 'sugestoes' ? 'sugestoes' : 'conversa',
+          messages: Array.isArray(parsed.messages) && parsed.messages.length ? parsed.messages : structuredClone(defaultState.messages),
+          suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
         };
-        state.conversations.unshift(conv);
-        state.activeConversationId = id;
+      } catch {
+        return structuredClone(defaultState);
       }
+    }
 
-      conv.messages.push({ id: 'm_' + Date.now(), role: 'user', text: text });
-      conv.apiHistory.push({ role: 'user', parts: [{ text: text }] });
-      saveState();
-
-      input.value = '';
-      setLoading(true);
-      renderConversation();
-      scrollToBottom();
-
+    function saveState() {
       try {
-        const aiData = await callGeminiWithRetry(conv.apiHistory);
-
-        if (aiData.tipo === 'pergunta' && aiData.perguntaCurta) {
-          conv.messages.push({
-            id: 'm_' + Date.now(),
-            role: 'question',
-            text: aiData.perguntaCurta
-          });
-          conv.apiHistory.push({
-            role: 'model',
-            parts: [{ text: aiData.perguntaCurta }]
-          });
-        } else {
-          const sugId = 'sug_' + Date.now();
-          const descoberta = aiData.respostaCurta || 'Conectamos os detalhes da sua situação.';
-          const sugestao = aiData.sugestaoPratica || 'Vale conferir o que falta antes de iniciar.';
-
-          state.suggestions.unshift({
-            id: sugId,
-            conversationId: conv.id,
-            descoberta: descoberta,
-            sugestao: sugestao,
-            status: 'pendente'
-          });
-
-          conv.messages.push({
-            id: 'm_' + Date.now(),
-            role: 'discovery',
-            suggestionId: sugId
-          });
-
-          conv.apiHistory.push({
-            role: 'model',
-            parts: [{ text: `${descoberta} ${sugestao}` }]
-          });
-        }
-
-        saveState();
-      } catch (err) {
-        conv.apiHistory.pop();
-        saveState();
-        showToast('Não foi possível responder agora. Tente novamente.');
-      } finally {
-        setLoading(false);
-        renderAll();
-        scrollToBottom();
-      }
-    }
-
-    async function callGeminiWithRetry(contents) {
-      const apiKey = "";
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
-
-      const payload = {
-        contents: contents,
-        systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: RESPONSE_SCHEMA,
-          temperature: 0.4
-        }
-      };
-
-      const delays = [1000, 2000, 4000];
-      for (let i = 0; i <= delays.length; i++) {
-        try {
-          const res = await fetch(apiUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
-          });
-          if (!res.ok) throw new Error('HTTP ' + res.status);
-          const data = await res.json();
-          const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (!raw) throw new Error('Empty');
-          return JSON.parse(raw);
-        } catch (e) {
-          if (i === delays.length) throw e;
-          await new Promise(r => setTimeout(r, delays[i]));
-        }
-      }
-    }
-
-    function setSuggestionStatus(suggestionId, status) {
-      const item = state.suggestions.find(s => s.id === suggestionId);
-      if (!item) return;
-      item.status = status;
-      saveState();
-      renderAll();
-    }
-
-    function renderAll() {
-      renderConversation();
-      renderSuggestionsList();
-      updateBadge();
-    }
-
-    function renderConversation() {
-      const welcome = document.getElementById('welcome-screen');
-      const newBtn = document.getElementById('btn-new-situation');
-      const container = document.getElementById('messages-container');
-      const conv = getActiveConversation();
-
-      if (!conv || conv.messages.length === 0) {
-        welcome.classList.remove('hidden');
-        newBtn.classList.add('hidden');
-        container.innerHTML = '';
-        return;
-      }
-
-      welcome.classList.add('hidden');
-      newBtn.classList.remove('hidden');
-
-      container.innerHTML = conv.messages.map(msg => {
-        if (msg.role === 'user') {
-          return `
-            <div class="flex justify-end">
-              <div class="max-w-[85%] bg-petroleo-700 text-white rounded-2xl rounded-br-sm px-4 py-2.5 text-sm leading-relaxed">
-                ${escapeHtml(msg.text)}
-              </div>
-            </div>
-          `;
-        }
-
-        if (msg.role === 'question') {
-          return `
-            <div class="flex justify-start">
-              <div class="max-w-[88%] bg-white border border-areia-200 text-stone-800 rounded-2xl rounded-bl-sm px-4 py-3 text-sm leading-relaxed">
-                ${escapeHtml(msg.text)}
-              </div>
-            </div>
-          `;
-        }
-
-        if (msg.role === 'discovery') {
-          const sug = state.suggestions.find(s => s.id === msg.suggestionId);
-          if (!sug) return '';
-          return buildSuggestionCard(sug, false);
-        }
-
-        return '';
-      }).join('');
-    }
-
-    function buildSuggestionCard(sug, showOpenChatBtn) {
-      const statusLabel = {
-        pendente: '',
-        aceita: '<span class="text-[11px] font-semibold text-emerald-700">Aceita</span>',
-        adiada: '<span class="text-[11px] font-semibold text-amber-700">Adiada</span>',
-        descartada: '<span class="text-[11px] font-semibold text-stone-500">Descartada</span>'
-      }[sug.status] || '';
-
-      return `
-        <div class="bg-white border border-petroleo-600/30 rounded-2xl p-4 space-y-3 shadow-sm">
-          <div class="space-y-1.5 text-sm leading-relaxed">
-            <p class="text-stone-600">${escapeHtml(sug.descoberta)}</p>
-            <p class="text-petroleo-800 font-medium">${escapeHtml(sug.sugestao)}</p>
-          </div>
-
-          <div class="flex items-center justify-between gap-2 pt-1">
-            <div class="flex items-center gap-1.5">
-              <button
-                type="button"
-                onclick="setSuggestionStatus('${sug.id}', 'aceita')"
-                class="px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${sug.status === 'aceita' ? 'bg-petroleo-700 text-white' : 'bg-petroleo-50 text-petroleo-800 hover:bg-petroleo-100'}"
-              >
-                Aceitar
-              </button>
-              <button
-                type="button"
-                onclick="setSuggestionStatus('${sug.id}', 'adiada')"
-                class="px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${sug.status === 'adiada' ? 'bg-amber-600 text-white' : 'bg-areia-100 text-stone-700 hover:bg-areia-200'}"
-              >
-                Adiar
-              </button>
-              <button
-                type="button"
-                onclick="setSuggestionStatus('${sug.id}', 'descartada')"
-                class="px-3 py-1.5 rounded-xl text-xs font-medium transition-colors ${sug.status === 'descartada' ? 'bg-stone-600 text-white' : 'bg-white border border-areia-200 text-stone-600 hover:bg-stone-100'}"
-              >
-                Descartar
-              </button>
-            </div>
-
-            <div class="flex items-center gap-2">
-              ${statusLabel}
-              ${showOpenChatBtn && sug.conversationId ? `
-                <button
-                  type="button"
-                  onclick="openConversation('${sug.conversationId}')"
-                  class="text-xs font-medium text-petroleo-700 hover:underline"
-                >
-                  Conversa
-                </button>
-              ` : ''}
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function renderSuggestionsList() {
-      const listEl = document.getElementById('suggestions-list');
-      if (!listEl) return;
-
-      if (state.suggestions.length === 0) {
-        listEl.innerHTML = `
-          <div class="py-12 text-center text-sm text-stone-500">
-            Nenhuma sugestão salva ainda.
-          </div>
-        `;
-        return;
-      }
-
-      listEl.innerHTML = state.suggestions.map(sug => buildSuggestionCard(sug, true)).join('');
-    }
-
-    function updateBadge() {
-      const badge = document.getElementById('badge-count');
-      const count = state.suggestions.length;
-      if (count > 0) {
-        badge.textContent = count;
-        badge.classList.remove('hidden');
-      } else {
-        badge.classList.add('hidden');
-      }
-    }
-
-    function setLoading(loading) {
-      isLoading = loading;
-      const indicator = document.getElementById('loading-indicator');
-      const btn = document.getElementById('submit-btn');
-      const input = document.getElementById('user-input');
-      indicator.classList.toggle('hidden', !loading);
-      btn.disabled = loading;
-      input.disabled = loading;
-      if (!loading) input.focus();
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      } catch {}
     }
 
     function showToast(msg) {
@@ -556,20 +156,156 @@ REGRAS ESTRITAS:
       document.getElementById('toast-banner').classList.add('hidden');
     }
 
-    function scrollToBottom() {
-      const area = document.getElementById('chat-scroll-area');
-      if (area) setTimeout(() => { area.scrollTop = area.scrollHeight; }, 40);
+    function switchView(viewName) {
+      state.view = viewName;
+      saveState();
+      render();
     }
 
-    function escapeHtml(str) {
-      if (!str) return '';
-      return String(str)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
+    function startNewSituation() {
+      state.messages = [
+        { role: 'user', text: getGreeting() },
+        {
+          role: 'assistant',
+          text: 'Certo, vamos começar do zero. Que situação nova você quer organizar ou resolver agora?'
+        }
+      ];
+      state.view = 'conversa';
+      saveState();
+      render();
     }
+
+    function buildLocalReply(userText) {
+      const clean = userText.trim();
+      const lower = clean.toLowerCase();
+
+      let foco = 'organizar os próximos passos com calma';
+      if (lower.includes('prazo') || lower.includes('hoje') || lower.includes('amanhã') || lower.includes('semana')) {
+        foco = 'separar o que é urgente agora do que pode esperar';
+      } else if (lower.includes('dinheiro') || lower.includes('custo') || lower.includes('preço') || lower.includes('pagar') || lower.includes('vender')) {
+        foco = 'mapear custos, entradas e margem antes de comprometer recursos';
+      } else if (lower.includes('cliente') || lower.includes('entrega') || lower.includes('serviço') || lower.includes('trabalho')) {
+        foco = 'alinhar prazo real, material necessário e comunicação clara';
+      }
+
+      const suggestionTitle = clean.length > 68 ? clean.slice(0, 65).trim() + '...' : clean;
+
+      return {
+        reply:
+          `Entendi a situação: "${clean}".\n\n` +
+          `O foco imediato aqui é ${foco}:\n` +
+          `1. Defina o objetivo mínimo que resolve o ponto principal sem complicar.\n` +
+          `2. Liste o que depende de você hoje e o que depende de outra pessoa ou ferramenta.\n` +
+          `3. Estabeleça um passo pequeno e concreto para começar nos próximos 15 minutos.\n\n` +
+          `Salvei isso em Sugestões. Se quiser detalhar algum ponto ou prazo, me diga o que vem primeiro.`,
+        suggestion: {
+          id: String(Date.now()),
+          title: suggestionTitle,
+          note: `Foco: ${foco}. Passo inicial: separar o que é urgente hoje e definir a próxima ação prática.`
+        }
+      };
+    }
+
+    function handleSend(event) {
+      event.preventDefault();
+      hideToast();
+
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      try {
+        state.messages.push({ role: 'user', text });
+        const { reply, suggestion } = buildLocalReply(text);
+        state.messages.push({ role: 'assistant', text: reply });
+        state.suggestions.unshift(suggestion);
+        input.value = '';
+        saveState();
+        render();
+      } catch {
+        showToast('Não foi possível responder agora. Tente novamente.');
+      }
+    }
+
+    function clearSuggestions() {
+      state.suggestions = [];
+      saveState();
+      render();
+    }
+
+    function render() {
+      const isChat = state.view === 'conversa';
+      document.getElementById('view-conversa').classList.toggle('hidden', !isChat);
+      document.getElementById('view-sugestoes').classList.toggle('hidden', isChat);
+
+      const tabChat = document.getElementById('tab-conversa');
+      const tabSug = document.getElementById('tab-sugestoes');
+
+      if (isChat) {
+        tabChat.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all';
+        tabSug.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5';
+      } else {
+        tabSug.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1.5';
+        tabChat.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
+      }
+
+      const hasUserHistory = state.messages.some((m) => m.role === 'user' && m.text !== getGreeting());
+      document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasUserHistory && state.messages.length <= 2);
+
+      const badge = document.getElementById('badge-count');
+      if (state.suggestions.length > 0) {
+        badge.textContent = String(state.suggestions.length);
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+
+      const chatBox = document.getElementById('chat-messages');
+      chatBox.innerHTML = '';
+      state.messages.forEach((m) => {
+        const wrap = document.createElement('div');
+        wrap.className = m.role === 'user' ? 'flex justify-end' : 'flex justify-start';
+
+        const bubble = document.createElement('div');
+        bubble.className =
+          m.role === 'user'
+            ? 'max-w-[82%] rounded-2xl rounded-tr-sm bg-petroleo-800 text-white px-4 py-2.5 text-sm whitespace-pre-line shadow-sm'
+            : 'max-w-[88%] rounded-2xl rounded-tl-sm bg-white border border-areia-200 text-stone-800 px-4 py-3 text-sm whitespace-pre-line leading-relaxed shadow-sm';
+        bubble.textContent = m.text;
+
+        wrap.appendChild(bubble);
+        chatBox.appendChild(wrap);
+      });
+      chatBox.scrollTop = chatBox.scrollHeight;
+
+      const sugList = document.getElementById('suggestions-list');
+      sugList.innerHTML = '';
+      if (state.suggestions.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'rounded-2xl border border-areia-200 bg-white p-4 text-xs text-stone-500';
+        empty.textContent = 'Nenhuma sugestão salva ainda. Envie uma situação na aba Conversa para gerar um plano prático.';
+        sugList.appendChild(empty);
+      } else {
+        state.suggestions.forEach((s) => {
+          const card = document.createElement('div');
+          card.className = 'rounded-2xl border border-areia-200 bg-white p-3.5 space-y-1 shadow-sm';
+
+          const title = document.createElement('div');
+          title.className = 'text-xs font-semibold text-petroleo-800';
+          title.textContent = s.title;
+
+          const note = document.createElement('div');
+          note.className = 'text-xs text-stone-600 leading-relaxed';
+          note.textContent = s.note;
+
+          card.appendChild(title);
+          card.appendChild(note);
+          sugList.appendChild(card);
+        });
+      }
+    }
+
+    render();
   </script>
 </body>
 </html>
