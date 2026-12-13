@@ -110,9 +110,8 @@
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_antecipacao_v2';
+    const STORAGE_KEY = 'mais_tempo_antecipacao_v3';
 
-    // Ponto de extensão opcional caso deseje conectar uma função/API de IA externa no futuro.
     const AI_CONFIG = {
       enabled: false,
       endpoint: '',
@@ -213,13 +212,9 @@
       render();
     }
 
-    /**
-     * Classifica a natureza da situação a partir do texto mais recente e do histórico da situação ativa.
-     * Retorna: 'active_problem' | 'fabrication' | 'future_prep' | 'general_pending'
-     */
     function detectSituationNature(latestLower, allLower) {
       const activeProblemRegex =
-        /\b(vazamento|vazando|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de água|falta de agua|sem água|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente)\b/;
+        /\b(vazamento|vazando|vaza|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de água|falta de agua|sem água|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente)\b/;
 
       const fabricationRegex =
         /\b(fabricar|fazer|produzir|montar|cortar|soldar|medida|medidas|peça|peca|suporte|portão|portao|calha|estrutura|encomenda|oficina|serralheria)\b/;
@@ -231,7 +226,6 @@
       if (fabricationRegex.test(latestLower)) return 'fabrication';
       if (futurePrepRegex.test(latestLower)) return 'future_prep';
 
-      // Em turnos de resposta (ex.: respondendo à pergunta do app), mantém a natureza já aberta
       if (state.situation.nature) return state.situation.nature;
 
       if (activeProblemRegex.test(allLower)) return 'active_problem';
@@ -251,41 +245,40 @@
         ? latestText.trim().slice(0, 65).trim() + '...'
         : latestText.trim();
 
-      // 1. PROBLEMA ATIVO / EM ANDAMENTO (ex.: vazamento em caixa d'água)
       if (nature === 'active_problem') {
-        const hasLocationOrSource = /\b(tampa|boia|bóia|registro|cano|conexão|conexao|fundo|lateral|rachadura|furo|telhado|laje|quintal|casa|roça|roca|em cima|onde)\b/.test(allLower);
-        const hasImpactOrContainment = /\b(molhando|escorrendo|perdendo|gotejando|balde|fechar|fechei|desliguei|esvaziar|risco|estrutura|umidade|chão|chao|infiltração|infiltracao)\b/.test(allLower);
+        const hasLocationOrImpact = /\b(tampa|boia|bóia|registro|cano|conexão|conexao|fundo|lateral|rachadura|furo|telhado|laje|quintal|casa|roça|roca|em cima|onde|molhando|escorrendo|perdendo|gotejando|infiltração|infiltracao|chão|chao|umidade)\b/.test(allLower);
+        const hasContainment = /\b(balde|fechar|fechei|desliguei|esvaziar|risco|contenção|contencao|provisór|provisor|parar|reduzir)\b/.test(allLower);
 
-        if (!hasLocationOrSource && !state.situation.askedQuestions.includes('problem_location_impact')) {
+        if (!hasLocationOrImpact && !state.situation.askedQuestions.includes('problem_location_impact')) {
           state.situation.askedQuestions.push('problem_location_impact');
           return {
             kind: 'question',
-            text: 'Você já sabe onde exatamente está o vazamento (como boia, registro, cano ou corpo da caixa) e o que ele está molhando ou afetando agora?'
+            text: 'Onde exatamente está o vazamento (na tampa, boia, registro, cano ou corpo da caixa) e o que ele está molhando ou afetando agora?'
           };
         }
 
-        if (!hasImpactOrContainment && !state.situation.askedQuestions.includes('problem_containment')) {
+        if (!hasContainment && !state.situation.askedQuestions.includes('problem_containment')) {
           state.situation.askedQuestions.push('problem_containment');
           return {
             kind: 'question',
-            text: 'Já dá para reduzir ou conter o fluxo agora (fechando entrada/registro, desviando água ou esvaziando parte) até resolver em definitivo?'
+            text: 'Já dá para aplicar alguma medida provisória agora para reduzir a perda de água ou o dano (como fechar entrada/registro, desviar água ou esvaziar parte)?'
           };
         }
 
-        const discovery = hasLocationOrSource
-          ? 'Em vazamento ativo, identificar o ponto exato e o que está sendo afetado evita perda maior de água e danos na estrutura ou ao redor.'
-          : 'Por se tratar de um problema que já está ocorrendo, o foco imediato é conter o impacto antes que a água cause dano maior ou desperdício.';
+        const discovery = hasLocationOrImpact
+          ? 'Em vazamento ativo, saber o ponto exato e o que está sendo afetado ajuda a evitar desperdício maior de água e danos por umidade.'
+          : 'Como o vazamento já está ocorrendo, o foco imediato é conter a saída de água e reduzir o impacto antes que o dano aumente.';
 
-        const action = hasImpactOrContainment
-          ? 'Mantenha a contenção ativa, separe o material ou peça necessária para o reparo definitivo e verifique se há risco de infiltração ou queda de pressão.'
-          : 'Confira o ponto de origem do vazamento, aplique uma medida provisória para reduzir a perda de água e avalie o que está sofrendo umidade ou risco.';
+        const action = hasContainment
+          ? 'Mantenha a contenção provisória ativa, observe se o nível ou o ponto de fuga muda e separe o material necessário para o reparo definitivo.'
+          : 'Localize o ponto exato da perda de água, adote uma contenção provisória imediata e verifique se há risco para laje, parede, fiação ou reserva de água.';
 
         return {
           kind: 'suggestion',
           text:
             `O que notei: ${discovery}\n\n` +
             `Medida de antecipação: ${action}\n\n` +
-            `Se quiser me contar mais algum detalhe do que você viu lá, podemos refinar. Como você quer tratar esta sugestão?`,
+            `Se quiser me contar mais algum detalhe do que você observou, podemos refinar. Como você quer tratar esta sugestão?`,
           suggestion: {
             id: String(Date.now()),
             title: shortTitle,
@@ -297,7 +290,6 @@
         };
       }
 
-      // 2. FABRICAÇÃO / EXECUÇÃO TÉCNICA / SERVIÇO
       if (nature === 'fabrication') {
         const hasMissingSpecs = /\b(falta|faltam|faltando|medida|medidas|não sei|nao sei|dúvida|duvida|conferir|checar|modelo|foto)\b/.test(allLower);
         const hasRoute = /\b(passo|passar|caminho|perto|frente|rua|loja|cliente|ir lá|ir la|de passagem)\b/.test(allLower);
@@ -343,7 +335,6 @@
         };
       }
 
-      // 3. PREPARAÇÃO / DESLOCAMENTO / COMPROMISSO FUTURO
       if (nature === 'future_prep') {
         const hasChecks = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|conferir|checar|levar|preparar)\b/.test(allLower);
         const hasRouteOrTiming = /\b(passo|passar|caminho|perto|frente|hoje|amanhã|amanha|semana|dia \d+|\d+\/\d+|ano novo|feriado)\b/.test(allLower);
@@ -389,14 +380,13 @@
         };
       }
 
-      // 4. SITUAÇÃO GERAL / PENDÊNCIA
       const hasDependencyOrGap = /\b(falta|faltam|depende|esperando|dúvida|duvida|preciso|ver|confirmar|resolver)\b/.test(allLower);
 
       if (!hasDependencyOrGap && !state.situation.askedQuestions.includes('general_gap')) {
         state.situation.askedQuestions.push('general_gap');
         return {
           kind: 'question',
-          text: 'O que nessa situação ainda está sem definição ou depende de você conferir antes de seguir?'
+          text: 'O que nessa situação ainda está sem definição ou precisa de conferência antes de seguir?'
         };
       }
 
