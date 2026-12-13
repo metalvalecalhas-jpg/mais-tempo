@@ -33,25 +33,25 @@
 </head>
 <body class="min-h-screen flex flex-col items-center justify-start sm:justify-center p-0 sm:p-4 font-sans antialiased">
   <main class="w-full max-w-lg min-h-screen sm:min-h-[84vh] sm:max-h-[90vh] bg-areia-50 sm:rounded-3xl sm:shadow-xl sm:border sm:border-areia-200 flex flex-col overflow-hidden">
-    <header class="px-4 py-3.5 bg-areia-50 border-b border-areia-200 flex items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-2 min-w-0">
-        <span class="font-semibold tracking-tight text-petroleo-800 text-base shrink-0">Mais Tempo</span>
+    <header class="px-3.5 py-3 bg-areia-50 border-b border-areia-200 flex items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-1.5 min-w-0">
+        <span class="font-semibold tracking-tight text-petroleo-800 text-sm sm:text-base shrink-0">Mais Tempo</span>
         <button
           id="btn-nova-situacao"
           type="button"
           onclick="startNewSituation()"
-          class="hidden text-xs font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-100 px-2.5 py-1 rounded-full transition-colors shrink-0"
+          class="hidden text-[11px] font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-100 px-2 py-1 rounded-full transition-colors shrink-0"
         >
-          + Nova situação
+          + Nova
         </button>
       </div>
 
-      <nav aria-label="Navegação" class="flex items-center bg-areia-100 p-1 rounded-2xl border border-areia-200 shrink-0">
+      <nav aria-label="Navegação" class="flex items-center bg-areia-100 p-1 rounded-2xl border border-areia-200 shrink-0 overflow-x-auto max-w-[72%]">
         <button
           id="tab-conversa"
           type="button"
           onclick="switchView('conversa')"
-          class="px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all whitespace-nowrap"
         >
           Conversa
         </button>
@@ -59,10 +59,19 @@
           id="tab-sugestoes"
           type="button"
           onclick="switchView('sugestoes')"
-          class="px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1 whitespace-nowrap"
         >
-          <span>Sugestões</span>
-          <span id="badge-count" class="hidden px-1.5 py-0.2 text-[11px] rounded-full bg-petroleo-600 text-white">0</span>
+          <span>Antecipações</span>
+          <span id="badge-count" class="hidden px-1.5 py-0.2 text-[10px] rounded-full bg-petroleo-600 text-white">0</span>
+        </button>
+        <button
+          id="tab-anotacoes"
+          type="button"
+          onclick="switchView('anotacoes')"
+          class="px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1 whitespace-nowrap"
+        >
+          <span>Minhas anotações</span>
+          <span id="notes-badge-count" class="hidden px-1.5 py-0.2 text-[10px] rounded-full bg-petroleo-100 text-petroleo-800">0</span>
         </button>
       </nav>
     </header>
@@ -121,6 +130,117 @@
 
       <div id="suggestions-list" class="space-y-2.5"></div>
     </section>
+
+    <section id="view-anotacoes" class="hidden flex-1 overflow-y-auto px-4 py-5 space-y-4">
+      <div class="space-y-1">
+        <h2 class="text-sm font-semibold text-petroleo-800">Minhas anotações</h2>
+        <p class="text-xs text-stone-600 leading-relaxed">
+          Escreva livremente sobre contas, dinheiro a receber, compras, compromissos ou avisos importantes. Confira antes de salvar.
+        </p>
+      </div>
+
+      <form id="note-form" onsubmit="handlePrepareNote(event)" class="rounded-2xl border border-areia-200 bg-white p-3.5 space-y-2.5">
+        <textarea
+          id="note-input"
+          rows="3"
+          placeholder="Ex.: Pagar energia dia 20 R$ 185, João vai me pagar R$ 400 sexta, comprar lona semana que vem..."
+          class="w-full resize-none rounded-2xl border border-areia-300 bg-areia-50 px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:border-petroleo-600"
+        ></textarea>
+        <div class="flex items-center justify-between gap-2">
+          <span id="note-status-label" class="text-[11px] text-stone-500">Organização automática antes de salvar</span>
+          <button
+            id="btn-organizar-nota"
+            type="submit"
+            class="rounded-2xl bg-petroleo-800 hover:bg-petroleo-700 text-white text-xs font-medium px-3.5 py-2 transition-all shrink-0"
+          >
+            Organizar e conferir
+          </button>
+        </div>
+      </form>
+
+      <div id="note-draft-box" class="hidden rounded-2xl border border-petroleo-100 bg-petroleo-50 p-3.5 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-petroleo-800">Confira antes de salvar</span>
+          <button type="button" onclick="cancelDraftNote()" class="text-[11px] text-stone-600 hover:text-stone-800">Cancelar</button>
+        </div>
+
+        <div class="space-y-2">
+          <div>
+            <label for="draft-title" class="block text-[11px] font-medium text-stone-700 mb-1">Resumo / Título</label>
+            <input
+              id="draft-title"
+              type="text"
+              class="w-full rounded-xl border border-areia-300 bg-white px-3 py-2 text-xs text-stone-800 focus:outline-none focus:border-petroleo-600"
+            />
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label for="draft-category" class="block text-[11px] font-medium text-stone-700 mb-1">Tipo</label>
+              <select
+                id="draft-category"
+                class="w-full rounded-xl border border-areia-300 bg-white px-2.5 py-2 text-xs text-stone-800 focus:outline-none focus:border-petroleo-600"
+              >
+                <option value="conta_pagar">Conta a pagar</option>
+                <option value="dinheiro_receber">Dinheiro a receber</option>
+                <option value="compra">Compra pretendida</option>
+                <option value="compromisso">Compromisso futuro</option>
+                <option value="informacao">Informação importante</option>
+              </select>
+            </div>
+            <div>
+              <label for="draft-date" class="block text-[11px] font-medium text-stone-700 mb-1">Data / Prazo</label>
+              <input
+                id="draft-date"
+                type="text"
+                placeholder="Ex.: Dia 20, sexta, 18/12"
+                class="w-full rounded-xl border border-areia-300 bg-white px-2.5 py-2 text-xs text-stone-800 focus:outline-none focus:border-petroleo-600"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label for="draft-amount" class="block text-[11px] font-medium text-stone-700 mb-1">Valor / Referência (opcional)</label>
+            <input
+              id="draft-amount"
+              type="text"
+              placeholder="Ex.: R$ 185,00"
+              class="w-full rounded-xl border border-areia-300 bg-white px-3 py-2 text-xs text-stone-800 focus:outline-none focus:border-petroleo-600"
+            />
+          </div>
+
+          <div>
+            <label for="draft-details" class="block text-[11px] font-medium text-stone-700 mb-1">Detalhes</label>
+            <textarea
+              id="draft-details"
+              rows="2"
+              class="w-full resize-none rounded-xl border border-areia-300 bg-white px-3 py-2 text-xs text-stone-800 focus:outline-none focus:border-petroleo-600"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onclick="confirmSaveDraftNote()"
+            class="rounded-xl bg-petroleo-800 hover:bg-petroleo-700 text-white text-xs font-medium px-3.5 py-2 transition-all"
+          >
+            Confirmar e salvar
+          </button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <button id="note-filter-todas" type="button" onclick="setNoteFilter('todas')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-petroleo-800 text-white">Todas</button>
+        <button id="note-filter-conta_pagar" type="button" onclick="setNoteFilter('conta_pagar')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Contas</button>
+        <button id="note-filter-dinheiro_receber" type="button" onclick="setNoteFilter('dinheiro_receber')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">A receber</button>
+        <button id="note-filter-compra" type="button" onclick="setNoteFilter('compra')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Compras</button>
+        <button id="note-filter-compromisso" type="button" onclick="setNoteFilter('compromisso')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Compromissos</button>
+        <button id="note-filter-informacao" type="button" onclick="setNoteFilter('informacao')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Avisos</button>
+      </div>
+
+      <div id="notes-list" class="space-y-2.5"></div>
+    </section>
   </main>
 
   <script>
@@ -128,6 +248,14 @@
     const GEMINI_MODEL = 'gemini-4-hydrogen';
     const RECENT_TURNS_LIMIT = 6;
     const REQUEST_TIMEOUT_MS = 25000;
+
+    const NOTE_CATEGORIES = {
+      conta_pagar: 'Conta a pagar',
+      dinheiro_receber: 'Dinheiro a receber',
+      compra: 'Compra pretendida',
+      compromisso: 'Compromisso futuro',
+      informacao: 'Informação importante'
+    };
 
     const SYSTEM_INSTRUCTION = [
       'Você é o motor de inteligência contextual do aplicativo Mais Tempo, em português do Brasil.',
@@ -138,7 +266,8 @@
       '3. Só retorne kind="suggestion" quando o quadro estiver claro e houver antecipação útil baseada nos fatos.',
       '4. Separe fatos de hipóteses; não invente dados, deslocamentos, atrasos ou retrabalho sem base.',
       '5. Ao receber novos dados no mesmo tópico, reavalie o quadro sem repetir sugestões iguais de forma mecânica.',
-      '6. Seja direto, claro e natural.'
+      '6. Quando houver anotações pessoais do usuário no contexto, use-as apenas quando fizerem sentido real para identificar situações que mereçam antecipação, conflitos de data/caixa ou cuidados práticos, sem transformar o app em planilha ou sistema financeiro complexo.',
+      '7. Seja direto, claro e natural.'
     ].join('\n');
 
     function getWelcomeMessages() {
@@ -167,17 +296,22 @@
       return {
         view: 'conversa',
         filter: 'todas',
+        noteFilter: 'todas',
         activeThreadId: initialThread.id,
         threads: [initialThread],
         suggestions: [],
+        notes: [],
         geminiApiKey: ''
       };
     }
 
     let state = loadState();
     let isSending = false;
+    let isOrganizingNote = false;
     let loadingStartedAt = null;
     let loadingTimerId = null;
+    let draftNote = null;
+    let editingNoteId = null;
 
     function loadState() {
       try {
@@ -195,12 +329,17 @@
           ? parsed.activeThreadId
           : threads[0].id;
 
+        const validNoteFilters = ['todas', 'conta_pagar', 'dinheiro_receber', 'compra', 'compromisso', 'informacao'];
+        const view = ['conversa', 'sugestoes', 'anotacoes'].includes(parsed.view) ? parsed.view : 'conversa';
+
         return {
-          view: parsed.view === 'sugestoes' ? 'sugestoes' : 'conversa',
+          view,
           filter: ['todas', 'aceita', 'adiada', 'descartada'].includes(parsed.filter) ? parsed.filter : 'todas',
+          noteFilter: validNoteFilters.includes(parsed.noteFilter) ? parsed.noteFilter : 'todas',
           activeThreadId,
           threads,
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+          notes: Array.isArray(parsed.notes) ? parsed.notes : [],
           geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : ''
         };
       } catch {
@@ -245,6 +384,12 @@
       state.filter = filterName;
       saveState();
       render();
+    }
+
+    function setNoteFilter(filterName) {
+      state.noteFilter = filterName;
+      saveState();
+      renderNotes();
     }
 
     function startNewSituation() {
@@ -305,6 +450,18 @@
       return `${(ms / 1000).toFixed(1)}s`;
     }
 
+    function buildNotesContextSummary() {
+      if (!Array.isArray(state.notes) || !state.notes.length) return '';
+      const activeNotes = state.notes.slice(0, 12).map((n) => {
+        const catLabel = NOTE_CATEGORIES[n.category] || 'Informação importante';
+        const datePart = n.dateLabel ? ` | data/prazo: ${n.dateLabel}` : '';
+        const amountPart = n.amountLabel ? ` | valor: ${n.amountLabel}` : '';
+        const detailsPart = n.details ? ` | obs: ${n.details}` : '';
+        return `[${catLabel}] ${n.title}${datePart}${amountPart}${detailsPart}`;
+      });
+      return `[Anotações salvas do usuário]\n${activeNotes.join('\n')}`;
+    }
+
     function buildPreservedContextSummary(thread, olderUserMessages) {
       const parts = [];
 
@@ -332,6 +489,11 @@
         parts.push(
           `Antecipação já registrada (reavalie sem repetir se mudou): "${existingSuggestion.title}" — ${existingSuggestion.action}`
         );
+      }
+
+      const notesSummary = buildNotesContextSummary();
+      if (notesSummary) {
+        parts.push(notesSummary);
       }
 
       return parts.length ? `[Contexto preservado]\n${parts.join('\n')}` : '';
@@ -492,6 +654,235 @@
       }
     }
 
+    function organizeNoteLocally(rawText) {
+      const clean = rawText.replace(/\s+/g, ' ').trim();
+      const lower = clean.toLowerCase();
+
+      let category = 'informacao';
+      if (/\b(pagar|conta|boleto|fatura|luz|energia|água|agua|internet|aluguel|parcela|dívida|divida)\b/.test(lower)) {
+        category = 'conta_pagar';
+      } else if (/\b(receber|cobrar|vai me pagar|me deve|pagamento de|depositar|pix)\b/.test(lower)) {
+        category = 'dinheiro_receber';
+      } else if (/\b(comprar|compra|pegar|encomendar|material|ferramenta|lona|peça|peca)\b/.test(lower)) {
+        category = 'compra';
+      } else if (/\b(reunião|reuniao|consulta|viagem|ir ao|levar|entregar|compromisso|agendado|amanhã|amanha)\b/.test(lower)) {
+        category = 'compromisso';
+      }
+
+      const amountMatch = clean.match(/(?:R\$\s*)?\d+(?:[.,]\d{1,2})?(?:\s*(?:reais|mil))?/i);
+      const amountLabel = amountMatch
+        ? (amountMatch[0].toLowerCase().startsWith('r$') ? amountMatch[0].trim() : `R$ ${amountMatch[0].trim()}`)
+        : '';
+
+      const dateMatch = clean.match(/\b(hoje|amanhã|amanha|depois de amanhã|segunda(?:-feira)?|terça(?:-feira)?|quarta(?:-feira)?|quinta(?:-feira)?|sexta(?:-feira)?|sábado|sabado|domingo|dia\s+\d{1,2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|semana que vem|mês que vem|mes que vem)\b/i);
+      const dateLabel = dateMatch ? dateMatch[0].trim() : '';
+
+      const title = clean.length > 64 ? clean.slice(0, 61).trim() + '...' : clean;
+
+      return {
+        title,
+        category,
+        dateLabel,
+        amountLabel,
+        details: clean,
+        rawText: clean
+      };
+    }
+
+    async function organizeNoteWithAI(rawText) {
+      const fallback = organizeNoteLocally(rawText);
+      const apiKey = state.geminiApiKey && state.geminiApiKey.trim();
+      if (!apiKey) return fallback;
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{
+                text: 'Organize anotações pessoais livres em português do Brasil sem inventar dados. Categorias válidas: conta_pagar, dinheiro_receber, compra, compromisso, informacao.'
+              }]
+            },
+            contents: [{
+              role: 'user',
+              parts: [{ text: `Anotação: "${rawText}"` }]
+            }],
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  title: { type: 'STRING' },
+                  category: {
+                    type: 'STRING',
+                    enum: ['conta_pagar', 'dinheiro_receber', 'compra', 'compromisso', 'informacao']
+                  },
+                  dateLabel: { type: 'STRING' },
+                  amountLabel: { type: 'STRING' },
+                  details: { type: 'STRING' }
+                },
+                required: ['title', 'category', 'details']
+              }
+            }
+          })
+        });
+
+        if (!response.ok) return fallback;
+        const data = await response.json();
+        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawJson) return fallback;
+        const parsed = JSON.parse(rawJson);
+
+        return {
+          title: (parsed.title && parsed.title.trim()) || fallback.title,
+          category: NOTE_CATEGORIES[parsed.category] ? parsed.category : fallback.category,
+          dateLabel: (parsed.dateLabel && parsed.dateLabel.trim()) || fallback.dateLabel,
+          amountLabel: (parsed.amountLabel && parsed.amountLabel.trim()) || fallback.amountLabel,
+          details: (parsed.details && parsed.details.trim()) || fallback.details,
+          rawText
+        };
+      } catch {
+        return fallback;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    }
+
+    function openDraftEditor(item, isEditingExistingId) {
+      editingNoteId = isEditingExistingId || null;
+      draftNote = { ...item };
+
+      document.getElementById('draft-title').value = item.title || '';
+      document.getElementById('draft-category').value = NOTE_CATEGORIES[item.category] ? item.category : 'informacao';
+      document.getElementById('draft-date').value = item.dateLabel || '';
+      document.getElementById('draft-amount').value = item.amountLabel || '';
+      document.getElementById('draft-details').value = item.details || '';
+      document.getElementById('note-draft-box').classList.remove('hidden');
+    }
+
+    function cancelDraftNote() {
+      draftNote = null;
+      editingNoteId = null;
+      document.getElementById('note-draft-box').classList.add('hidden');
+    }
+
+    async function handlePrepareNote(event) {
+      event.preventDefault();
+      if (isOrganizingNote) return;
+
+      const input = document.getElementById('note-input');
+      const btn = document.getElementById('btn-organizar-nota');
+      const statusEl = document.getElementById('note-status-label');
+      const rawText = input.value.trim();
+      if (!rawText) return;
+
+      isOrganizingNote = true;
+      btn.disabled = true;
+      statusEl.textContent = 'Organizando anotação...';
+
+      try {
+        const organized = await organizeNoteWithAI(rawText);
+        openDraftEditor(organized, null);
+        statusEl.textContent = 'Confira e confirme abaixo antes de salvar';
+      } finally {
+        isOrganizingNote = false;
+        btn.disabled = false;
+      }
+    }
+
+    function confirmSaveDraftNote() {
+      const title = document.getElementById('draft-title').value.trim();
+      const category = document.getElementById('draft-category').value;
+      const dateLabel = document.getElementById('draft-date').value.trim();
+      const amountLabel = document.getElementById('draft-amount').value.trim();
+      const details = document.getElementById('draft-details').value.trim();
+
+      if (!title && !details) {
+        showToast('Preencha pelo menos um título ou detalhe antes de salvar.');
+        return;
+      }
+
+      const finalTitle = title || (details.length > 64 ? details.slice(0, 61).trim() + '...' : details);
+
+      if (editingNoteId) {
+        const existing = state.notes.find((n) => n.id === editingNoteId);
+        if (existing) {
+          existing.title = finalTitle;
+          existing.category = NOTE_CATEGORIES[category] ? category : 'informacao';
+          existing.dateLabel = dateLabel;
+          existing.amountLabel = amountLabel;
+          existing.details = details || finalTitle;
+          existing.updatedAt = Date.now();
+        }
+        showToast('Anotação atualizada.');
+      } else {
+        state.notes.unshift({
+          id: 'note_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          title: finalTitle,
+          category: NOTE_CATEGORIES[category] ? category : 'informacao',
+          dateLabel,
+          amountLabel,
+          details: details || finalTitle,
+          rawText: (draftNote && draftNote.rawText) || finalTitle,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        });
+        document.getElementById('note-input').value = '';
+        showToast('Anotação salva em Minhas anotações.');
+      }
+
+      cancelDraftNote();
+      document.getElementById('note-status-label').textContent = 'Organização automática antes de salvar';
+      saveState();
+      render();
+    }
+
+    function editNote(noteId) {
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+      openDraftEditor(note, note.id);
+      document.getElementById('note-status-label').textContent = 'Editando anotação salva — confirme para atualizar';
+      document.getElementById('note-draft-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    function deleteNote(noteId) {
+      state.notes = state.notes.filter((n) => n.id !== noteId);
+      if (editingNoteId === noteId) {
+        cancelDraftNote();
+      }
+      saveState();
+      render();
+      showToast('Anotação excluída.');
+    }
+
+    function askConversationAboutNote(noteId) {
+      const note = state.notes.find((n) => n.id === noteId);
+      if (!note) return;
+
+      const thread = getActiveThread();
+      const parts = [`Quero avaliar essa anotação e ver o que vale antecipar: ${note.title}`];
+      if (note.dateLabel) parts.push(`Data/prazo: ${note.dateLabel}`);
+      if (note.amountLabel) parts.push(`Valor: ${note.amountLabel}`);
+      if (note.details && note.details !== note.title) parts.push(`Detalhes: ${note.details}`);
+
+      state.view = 'conversa';
+      saveState();
+      render();
+
+      const input = document.getElementById('chat-input');
+      if (input) {
+        input.value = parts.join(' | ');
+        input.focus();
+      }
+    }
+
     async function handleSend(event) {
       event.preventDefault();
       if (isSending) return;
@@ -614,20 +1005,20 @@
         .replace(/"/g, '&quot;');
     }
 
-    function render() {
-      const isConversa = state.view === 'conversa';
-      document.getElementById('view-conversa').classList.toggle('hidden', !isConversa);
-      document.getElementById('view-sugestoes').classList.toggle('hidden', isConversa);
+    function updateNavTabStyles() {
+      const activeClass = 'px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1 whitespace-nowrap';
+      const inactiveClass = 'px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1 whitespace-nowrap';
 
-      const tabConversa = document.getElementById('tab-conversa');
-      const tabSugestoes = document.getElementById('tab-sugestoes');
-      if (isConversa) {
-        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all';
-        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5';
-      } else {
-        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1.5';
-        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
-      }
+      document.getElementById('tab-conversa').className = state.view === 'conversa' ? activeClass : inactiveClass;
+      document.getElementById('tab-sugestoes').className = state.view === 'sugestoes' ? activeClass : inactiveClass;
+      document.getElementById('tab-anotacoes').className = state.view === 'anotacoes' ? activeClass : inactiveClass;
+    }
+
+    function render() {
+      document.getElementById('view-conversa').classList.toggle('hidden', state.view !== 'conversa');
+      document.getElementById('view-sugestoes').classList.toggle('hidden', state.view !== 'sugestoes');
+      document.getElementById('view-anotacoes').classList.toggle('hidden', state.view !== 'anotacoes');
+      updateNavTabStyles();
 
       const badge = document.getElementById('badge-count');
       const activeCount = state.suggestions.filter((s) => s.status !== 'descartada').length;
@@ -636,6 +1027,14 @@
         badge.classList.remove('hidden');
       } else {
         badge.classList.add('hidden');
+      }
+
+      const notesBadge = document.getElementById('notes-badge-count');
+      if (state.notes.length > 0) {
+        notesBadge.textContent = String(state.notes.length);
+        notesBadge.classList.remove('hidden');
+      } else {
+        notesBadge.classList.add('hidden');
       }
 
       const thread = getActiveThread();
@@ -652,6 +1051,7 @@
 
       renderConversation(thread);
       renderSuggestions();
+      renderNotes();
     }
 
     function renderConversation(thread) {
@@ -803,6 +1203,83 @@
           </div>
         </article>
       `).join('');
+    }
+
+    function renderNotes() {
+      const list = document.getElementById('notes-list');
+      if (!list) return;
+
+      const filterKeys = ['todas', 'conta_pagar', 'dinheiro_receber', 'compra', 'compromisso', 'informacao'];
+      filterKeys.forEach((key) => {
+        const el = document.getElementById('note-filter-' + key);
+        if (!el) return;
+        el.className = state.noteFilter === key
+          ? 'px-2.5 py-1 rounded-full text-xs font-medium bg-petroleo-800 text-white'
+          : 'px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200';
+      });
+
+      const notes = Array.isArray(state.notes) ? state.notes : [];
+      const filtered = state.noteFilter === 'todas'
+        ? notes
+        : notes.filter((n) => n.category === state.noteFilter);
+
+      if (!filtered.length) {
+        list.innerHTML = `
+          <div class="rounded-2xl border border-areia-200 bg-white p-4 text-xs text-stone-500">
+            Nenhuma anotação salva neste filtro ainda.
+          </div>
+        `;
+        return;
+      }
+
+      list.innerHTML = filtered.map((n) => {
+        const catLabel = NOTE_CATEGORIES[n.category] || 'Informação importante';
+        const metaPieces = [];
+        if (n.dateLabel) metaPieces.push(n.dateLabel);
+        if (n.amountLabel) metaPieces.push(n.amountLabel);
+
+        return `
+          <article class="rounded-2xl border border-areia-200 bg-white p-3.5 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <h3 class="text-sm font-semibold text-petroleo-800 break-words">${escapeHtml(n.title)}</h3>
+                ${metaPieces.length ? `<p class="text-[11px] text-stone-500">${escapeHtml(metaPieces.join(' • '))}</p>` : ''}
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-petroleo-50 text-petroleo-800 shrink-0">
+                ${escapeHtml(catLabel)}
+              </span>
+            </div>
+
+            ${n.details && n.details !== n.title ? `
+              <p class="text-xs text-stone-700 leading-relaxed whitespace-pre-line">${escapeHtml(n.details)}</p>
+            ` : ''}
+
+            <div class="pt-1.5 border-t border-areia-100 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onclick="askConversationAboutNote('${n.id}')"
+                class="px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-50 text-petroleo-800 hover:bg-petroleo-100"
+              >
+                Levar para conversa
+              </button>
+              <button
+                type="button"
+                onclick="editNote('${n.id}')"
+                class="px-2.5 py-1 rounded-xl text-xs font-medium bg-areia-100 text-stone-700 hover:bg-areia-200"
+              >
+                Editar
+              </button>
+              <button
+                type="button"
+                onclick="deleteNote('${n.id}')"
+                class="px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-100 text-stone-600 hover:bg-stone-200"
+              >
+                Excluir
+              </button>
+            </div>
+          </article>
+        `;
+      }).join('');
     }
 
     render();
