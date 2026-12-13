@@ -241,6 +241,37 @@
 
       <div id="notes-list" class="space-y-2.5"></div>
     </section>
+
+    <section id="dev-diagnostics-panel" class="hidden border-t border-amber-300 bg-amber-50/95 px-4 py-3 text-xs text-stone-800 space-y-2 shrink-0">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-semibold text-amber-950">Diagnóstico de consumo API (dev)</span>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="resetApiUsageMetrics()" class="text-[11px] font-medium text-amber-900 underline">Zerar métricas</button>
+          <button type="button" onclick="setDevDiagnosticsEnabled(false)" class="text-[11px] text-stone-600 hover:text-stone-900">Ocultar</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div class="rounded-xl bg-white border border-amber-200 p-2">
+          <div class="text-[10px] text-stone-500">Total de requisições</div>
+          <div id="diag-total-requests" class="text-sm font-semibold text-petroleo-800">0</div>
+        </div>
+        <div class="rounded-xl bg-white border border-amber-200 p-2">
+          <div class="text-[10px] text-stone-500">Total de tokens</div>
+          <div id="diag-total-tokens" class="text-sm font-semibold text-petroleo-800">0</div>
+        </div>
+        <div class="rounded-xl bg-white border border-amber-200 p-2">
+          <div class="text-[10px] text-stone-500">Média tokens / conversa</div>
+          <div id="diag-avg-tokens-conv" class="text-sm font-semibold text-petroleo-800">0</div>
+        </div>
+        <div class="rounded-xl bg-white border border-amber-200 p-2">
+          <div class="text-[10px] text-stone-500">Tempo médio resposta</div>
+          <div id="diag-avg-latency" class="text-sm font-semibold text-petroleo-800">0ms</div>
+        </div>
+      </div>
+
+      <div id="diag-breakdown" class="text-[11px] text-stone-600 flex flex-wrap gap-x-3 gap-y-1"></div>
+    </section>
   </main>
 
   <script>
@@ -248,6 +279,7 @@
     const GEMINI_MODEL = 'gemini-4-hydrogen';
     const RECENT_TURNS_LIMIT = 6;
     const REQUEST_TIMEOUT_MS = 25000;
+    const USAGE_LOG_LIMIT = 200;
 
     const NOTE_CATEGORIES = {
       conta_pagar: 'Conta a pagar',
@@ -269,6 +301,48 @@
       '6. Quando houver anotações pessoais do usuário no contexto, use-as apenas quando fizerem sentido real para identificar situações que mereçam antecipação, conflitos de data/caixa ou cuidados práticos, sem transformar o app em planilha ou sistema financeiro complexo.',
       '7. Seja direto, claro e natural.'
     ].join('\n');
+
+    function createDefaultApiUsage() {
+      return {
+        totalRequests: 0,
+        promptTokenCount: 0,
+        candidatesTokenCount: 0,
+        totalTokenCount: 0,
+        errorCount: 0,
+        quotaErrorCount: 0,
+        totalResponseTimeMs: 0,
+        timedCallsCount: 0,
+        byMessage: {},
+        events: []
+      };
+    }
+
+    function isDevDiagnosticsActive() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('dev') === '1' || params.get('debug') === '1') return true;
+        return localStorage.getItem('mais_tempo_dev_mode') === '1';
+      } catch {
+        return false;
+      }
+    }
+
+    function setDevDiagnosticsEnabled(enabled) {
+      try {
+        if (enabled) {
+          localStorage.setItem('mais_tempo_dev_mode', '1');
+        } else {
+          localStorage.removeItem('mais_tempo_dev_mode');
+        }
+      } catch {}
+      renderDiagnostics();
+    }
+
+    window.MaisTempoDev = {
+      enable: () => setDevDiagnosticsEnabled(true),
+      disable: () => setDevDiagnosticsEnabled(false),
+      getUsage: () => ({ ...state.apiUsage })
+    };
 
     function getWelcomeMessages() {
       return [
@@ -301,7 +375,8 @@
         threads: [initialThread],
         suggestions: [],
         notes: [],
-        geminiApiKey: ''
+        geminiApiKey: '',
+        apiUsage: createDefaultApiUsage()
       };
     }
 
@@ -332,6 +407,9 @@
         const validNoteFilters = ['todas', 'conta_pagar', 'dinheiro_receber', 'compra', 'compromisso', 'informacao'];
         const view = ['conversa', 'sugestoes', 'anotacoes'].includes(parsed.view) ? parsed.view : 'conversa';
 
+        const defUsage = createDefaultApiUsage();
+        const rawUsage = parsed.apiUsage && typeof parsed.apiUsage === 'object' ? parsed.apiUsage : {};
+
         return {
           view,
           filter: ['todas', 'aceita', 'adiada', 'descartada'].includes(parsed.filter) ? parsed.filter : 'todas',
@@ -340,7 +418,19 @@
           threads,
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
           notes: Array.isArray(parsed.notes) ? parsed.notes : [],
-          geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : ''
+          geminiApiKey: typeof parsed.geminiApiKey === 'string' ? parsed.geminiApiKey : '',
+          apiUsage: {
+            totalRequests: Number(rawUsage.totalRequests) || 0,
+            promptTokenCount: Number(rawUsage.promptTokenCount) || 0,
+            candidatesTokenCount: Number(rawUsage.candidatesTokenCount) || 0,
+            totalTokenCount: Number(rawUsage.totalTokenCount) || 0,
+            errorCount: Number(rawUsage.errorCount) || 0,
+            quotaErrorCount: Number(rawUsage.quotaErrorCount) || 0,
+            totalResponseTimeMs: Number(rawUsage.totalResponseTimeMs) || 0,
+            timedCallsCount: Number(rawUsage.timedCallsCount) || 0,
+            byMessage: rawUsage.byMessage && typeof rawUsage.byMessage === 'object' ? rawUsage.byMessage : defUsage.byMessage,
+            events: Array.isArray(rawUsage.events) ? rawUsage.events.slice(-USAGE_LOG_LIMIT) : defUsage.events
+          }
         };
       } catch {
         return createDefaultState();
@@ -351,6 +441,87 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {}
+    }
+
+    function isQuotaError(statusCode, message) {
+      if (statusCode === 429) return true;
+      const lower = String(message || '').toLowerCase();
+      return lower.includes('quota') || lower.includes('resource_exhausted') || lower.includes('rate limit');
+    }
+
+    function recordApiCallMetric({
+      messageKey,
+      threadId,
+      source,
+      elapsedMs,
+      ok,
+      statusCode,
+      errorMessage,
+      usageMetadata
+    }) {
+      if (!state.apiUsage) {
+        state.apiUsage = createDefaultApiUsage();
+      }
+
+      const u = state.apiUsage;
+      const safeElapsed = typeof elapsedMs === 'number' && !Number.isNaN(elapsedMs) && elapsedMs >= 0
+        ? Math.round(elapsedMs)
+        : 0;
+
+      const promptTokens = Number(usageMetadata?.promptTokenCount) || 0;
+      const candidatesTokens = Number(usageMetadata?.candidatesTokenCount) || 0;
+      const computedTotal = (Number(usageMetadata?.totalTokenCount) > 0)
+        ? Number(usageMetadata.totalTokenCount)
+        : (promptTokens + candidatesTokens);
+
+      const quotaHit = !ok && isQuotaError(statusCode, errorMessage);
+
+      u.totalRequests += 1;
+      u.promptTokenCount += promptTokens;
+      u.candidatesTokenCount += candidatesTokens;
+      u.totalTokenCount += computedTotal;
+      u.totalResponseTimeMs += safeElapsed;
+      u.timedCallsCount += 1;
+
+      if (!ok) {
+        u.errorCount += 1;
+        if (quotaHit) {
+          u.quotaErrorCount += 1;
+        }
+      }
+
+      if (messageKey) {
+        const key = String(messageKey);
+        u.byMessage[key] = (Number(u.byMessage[key]) || 0) + 1;
+      }
+
+      u.events.push({
+        ts: Date.now(),
+        source: source || 'chat',
+        threadId: threadId || null,
+        messageKey: messageKey || null,
+        calls: 1,
+        promptTokenCount: promptTokens,
+        candidatesTokenCount: candidatesTokens,
+        totalTokenCount: computedTotal,
+        responseTimeMs: safeElapsed,
+        ok: Boolean(ok),
+        isQuotaError: quotaHit
+      });
+
+      if (u.events.length > USAGE_LOG_LIMIT) {
+        u.events = u.events.slice(-USAGE_LOG_LIMIT);
+      }
+
+      saveState();
+      renderDiagnostics();
+    }
+
+    function resetApiUsageMetrics() {
+      state.apiUsage = createDefaultApiUsage();
+      saveState();
+      renderDiagnostics();
+      showToast('Métricas de consumo da API zeradas.');
     }
 
     function getActiveThread() {
@@ -562,7 +733,7 @@
       loadingStartedAt = null;
     }
 
-    async function analyzeWithGemini(thread, latestText) {
+    async function analyzeWithGemini(thread, latestText, messageKey) {
       const apiKey = ensureApiKey();
       if (!apiKey) {
         return {
@@ -576,6 +747,7 @@
 
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      const callStartedAt = performance.now();
 
       try {
         const response = await fetch(endpoint, {
@@ -606,9 +778,21 @@
           })
         });
 
+        const elapsedMs = Math.round(performance.now() - callStartedAt);
+
         if (!response.ok) {
           const errData = await response.json().catch(() => ({}));
           const apiMessage = errData?.error?.message || `Erro HTTP ${response.status}`;
+          recordApiCallMetric({
+            messageKey,
+            threadId: thread.id,
+            source: 'chat',
+            elapsedMs,
+            ok: false,
+            statusCode: response.status,
+            errorMessage: apiMessage,
+            usageMetadata: errData?.usageMetadata || null
+          });
           if (response.status === 401 || response.status === 403) {
             state.geminiApiKey = '';
             saveState();
@@ -617,6 +801,17 @@
         }
 
         const data = await response.json();
+        recordApiCallMetric({
+          messageKey,
+          threadId: thread.id,
+          source: 'chat',
+          elapsedMs,
+          ok: true,
+          statusCode: response.status,
+          errorMessage: '',
+          usageMetadata: data?.usageMetadata || null
+        });
+
         const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!rawJson) {
           throw new Error('Resposta vazia do modelo');
@@ -645,10 +840,24 @@
           text: (parsed.questionText && parsed.questionText.trim()) || buildContextualFallbackQuestion(thread, latestText)
         };
       } catch (err) {
-        if (err && err.name === 'AbortError') {
-          throw new Error(`Tempo limite esgotado (${REQUEST_TIMEOUT_MS / 1000}s)`);
+        const elapsedMs = Math.round(performance.now() - callStartedAt);
+        const isAbort = Boolean(err && err.name === 'AbortError');
+        const msg = isAbort ? `Tempo limite esgotado (${REQUEST_TIMEOUT_MS / 1000}s)` : (err.message || 'falha de conexão');
+
+        if (!err || !err._metricRecorded) {
+          recordApiCallMetric({
+            messageKey,
+            threadId: thread.id,
+            source: 'chat',
+            elapsedMs,
+            ok: false,
+            statusCode: 0,
+            errorMessage: msg,
+            usageMetadata: null
+          });
         }
-        throw err;
+
+        throw new Error(msg);
       } finally {
         clearTimeout(timeoutId);
       }
@@ -696,6 +905,8 @@
 
       const controller = new AbortController();
       const timeoutId = window.setTimeout(() => controller.abort(), 12000);
+      const callStartedAt = performance.now();
+      const noteMetricKey = 'note_' + Date.now();
 
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -734,8 +945,35 @@
           })
         });
 
-        if (!response.ok) return fallback;
+        const elapsedMs = Math.round(performance.now() - callStartedAt);
+
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          recordApiCallMetric({
+            messageKey: noteMetricKey,
+            threadId: null,
+            source: 'note',
+            elapsedMs,
+            ok: false,
+            statusCode: response.status,
+            errorMessage: errData?.error?.message || `Erro HTTP ${response.status}`,
+            usageMetadata: errData?.usageMetadata || null
+          });
+          return fallback;
+        }
+
         const data = await response.json();
+        recordApiCallMetric({
+          messageKey: noteMetricKey,
+          threadId: null,
+          source: 'note',
+          elapsedMs,
+          ok: true,
+          statusCode: response.status,
+          errorMessage: '',
+          usageMetadata: data?.usageMetadata || null
+        });
+
         const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
         if (!rawJson) return fallback;
         const parsed = JSON.parse(rawJson);
@@ -748,7 +986,18 @@
           details: (parsed.details && parsed.details.trim()) || fallback.details,
           rawText
         };
-      } catch {
+      } catch (err) {
+        const elapsedMs = Math.round(performance.now() - callStartedAt);
+        recordApiCallMetric({
+          messageKey: noteMetricKey,
+          threadId: null,
+          source: 'note',
+          elapsedMs,
+          ok: false,
+          statusCode: 0,
+          errorMessage: (err && err.name === 'AbortError') ? 'Timeout' : (err?.message || 'Erro'),
+          usageMetadata: null
+        });
         return fallback;
       } finally {
         clearTimeout(timeoutId);
@@ -894,7 +1143,8 @@
 
       hideToast();
       const thread = getActiveThread();
-      thread.messages.push({ role: 'user', text });
+      const messageKey = 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      thread.messages.push({ role: 'user', text, id: messageKey });
       if (thread.title === 'Conversa atual' || thread.title === 'Nova situação') {
         thread.title = text.length > 68 ? text.slice(0, 65).trim() + '...' : text;
       }
@@ -910,7 +1160,7 @@
       const startedAt = performance.now();
 
       try {
-        const result = await analyzeWithGemini(thread, text);
+        const result = await analyzeWithGemini(thread, text, messageKey);
         const elapsedMs = Math.round(performance.now() - startedAt);
 
         if (result.topicTitle) {
@@ -1014,6 +1264,41 @@
       document.getElementById('tab-anotacoes').className = state.view === 'anotacoes' ? activeClass : inactiveClass;
     }
 
+    function renderDiagnostics() {
+      const panel = document.getElementById('dev-diagnostics-panel');
+      if (!panel) return;
+
+      if (!isDevDiagnosticsActive()) {
+        panel.classList.add('hidden');
+        return;
+      }
+
+      panel.classList.remove('hidden');
+      const u = state.apiUsage || createDefaultApiUsage();
+
+      const conversationsCount = Math.max(
+        1,
+        (state.threads || []).filter((t) => Array.isArray(t.messages) && t.messages.some((m) => m.role === 'user')).length
+      );
+      const avgTokensPerConv = Math.round((u.totalTokenCount || 0) / conversationsCount);
+      const avgLatencyMs = u.timedCallsCount > 0
+        ? Math.round((u.totalResponseTimeMs || 0) / u.timedCallsCount)
+        : 0;
+
+      document.getElementById('diag-total-requests').textContent = String(u.totalRequests || 0);
+      document.getElementById('diag-total-tokens').textContent = String(u.totalTokenCount || 0);
+      document.getElementById('diag-avg-tokens-conv').textContent = String(avgTokensPerConv);
+      document.getElementById('diag-avg-latency').textContent = formatDuration(avgLatencyMs) || '0ms';
+
+      const lastEvent = Array.isArray(u.events) && u.events.length ? u.events[u.events.length - 1] : null;
+      const lastSummary = lastEvent
+        ? `Última: ${lastEvent.totalTokenCount} tok (in ${lastEvent.promptTokenCount} / out ${lastEvent.candidatesTokenCount}) em ${formatDuration(lastEvent.responseTimeMs)}`
+        : 'Nenhuma chamada registrada';
+
+      document.getElementById('diag-breakdown').textContent =
+        `Prompt: ${u.promptTokenCount || 0} • Resposta: ${u.candidatesTokenCount || 0} • Erros: ${u.errorCount || 0} • Cota excedida: ${u.quotaErrorCount || 0} • ${lastSummary}`;
+    }
+
     function render() {
       document.getElementById('view-conversa').classList.toggle('hidden', state.view !== 'conversa');
       document.getElementById('view-sugestoes').classList.toggle('hidden', state.view !== 'sugestoes');
@@ -1052,6 +1337,7 @@
       renderConversation(thread);
       renderSuggestions();
       renderNotes();
+      renderDiagnostics();
     }
 
     function renderConversation(thread) {
