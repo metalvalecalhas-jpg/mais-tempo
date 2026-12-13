@@ -126,17 +126,19 @@
   <script>
     const STORAGE_KEY = 'mais_tempo_antecipacao_v4';
     const GEMINI_MODEL = 'gemini-4-hydrogen';
+    const RECENT_TURNS_LIMIT = 6;
+    const REQUEST_TIMEOUT_MS = 25000;
 
     const SYSTEM_INSTRUCTION = [
       'Você é o motor de inteligência contextual do aplicativo Mais Tempo, em português do Brasil.',
-      'Seu objetivo é compreender o significado e a natureza real do que o usuário relata antes de oferecer qualquer sugestão ou antecipação.',
-      'Regras fundamentais:',
-      '1. Priorize investigar a situação antes de sugerir. Não trate uma palavra isolada como prova de entendimento completo.',
-      '2. Se faltar informação importante ou houver ambiguidade, retorne kind="question" com NO MÁXIMO UMA pergunta curta, natural e específica ao que o usuário disse (nunca repita a mesma pergunta em turnos consecutivos).',
-      '3. NÃO gere descoberta ou antecipação em toda mensagem. Só retorne kind="suggestion" quando realmente tiver compreendido a situação e identificado uma antecipação útil e fundamentada nos fatos relatados.',
-      '4. Diferencie fatos informados de hipóteses ou consequências plausíveis. Nunca invente dados sobre a vida do usuário nem presuma deslocamentos, atrasos ou retrabalho sem base.',
-      '5. Quando o usuário acrescentar novas informações na mesma conversa, reavalie o quadro inteiro com os novos dados e não repita sugestões anteriores de forma mecânica.',
-      '6. Mantenha o texto curto, claro e objetivo, sem virar um assistente genérico.'
+      'Compreenda a situação e os fatos reais relatados antes de sugerir qualquer antecipação.',
+      'Regras:',
+      '1. Investigue antes de sugerir; nunca trate uma palavra isolada como entendimento completo.',
+      '2. Se houver dúvida ou falta de dado essencial, retorne kind="question" com APENAS UMA pergunta curta e específica ao relato (nunca repita perguntas anteriores).',
+      '3. Só retorne kind="suggestion" quando o quadro estiver claro e houver antecipação útil baseada nos fatos.',
+      '4. Separe fatos de hipóteses; não invente dados, deslocamentos, atrasos ou retrabalho sem base.',
+      '5. Ao receber novos dados no mesmo tópico, reavalie o quadro sem repetir sugestões iguais de forma mecânica.',
+      '6. Seja direto, claro e natural.'
     ].join('\n');
 
     function getWelcomeMessages() {
@@ -174,6 +176,8 @@
 
     let state = loadState();
     let isSending = false;
+    let loadingStartedAt = null;
+    let loadingTimerId = null;
 
     function loadState() {
       try {
@@ -295,6 +299,74 @@
       return '';
     }
 
+    function formatDuration(ms) {
+      if (typeof ms !== 'number' || Number.isNaN(ms) || ms < 0) return '';
+      if (ms < 1000) return `${Math.round(ms)}ms`;
+      return `${(ms / 1000).toFixed(1)}s`;
+    }
+
+    function buildPreservedContextSummary(thread, olderUserMessages) {
+      const parts = [];
+
+      if (thread.title && thread.title !== 'Conversa atual' && thread.title !== 'Nova situação') {
+        parts.push(`Assunto: ${thread.title}`);
+      }
+
+      if (olderUserMessages.length) {
+        const distilledFacts = olderUserMessages
+          .slice(-6)
+          .map((m) => m.text.replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+          .map((t) => (t.length > 90 ? t.slice(0, 87).trim() + '...' : t));
+
+        if (distilledFacts.length) {
+          parts.push(`Fatos anteriores do usuário: ${distilledFacts.join(' | ')}`);
+        }
+      }
+
+      const existingSuggestion = thread.suggestionId
+        ? state.suggestions.find((s) => s.id === thread.suggestionId)
+        : null;
+
+      if (existingSuggestion) {
+        parts.push(
+          `Antecipação já registrada (reavalie sem repetir se mudou): "${existingSuggestion.title}" — ${existingSuggestion.action}`
+        );
+      }
+
+      return parts.length ? `[Contexto preservado]\n${parts.join('\n')}` : '';
+    }
+
+    function buildPayloadContents(thread, latestText) {
+      const meaningful = thread.messages.filter(
+        (m) => m.role === 'user' || (m.role === 'assistant' && m.text && !m.text.startsWith('Mais Tempo — descobrir hoje'))
+      );
+
+      const recentSlice = meaningful.slice(-RECENT_TURNS_LIMIT);
+      const olderMessages = meaningful.slice(0, Math.max(0, meaningful.length - recentSlice.length));
+      const olderUserMessages = olderMessages.filter((m) => m.role === 'user');
+      const preservedSummary = buildPreservedContextSummary(thread, olderUserMessages);
+
+      const contents = recentSlice.map((m) => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        parts: [{ text: m.text }]
+      }));
+
+      if (!contents.length || contents[contents.length - 1].role !== 'user') {
+        contents.push({
+          role: 'user',
+          parts: [{ text: latestText }]
+        });
+      }
+
+      if (preservedSummary) {
+        const lastUserIdx = contents.length - 1;
+        contents[lastUserIdx].parts[0].text = `${preservedSummary}\n\n[Mensagem atual]\n${contents[lastUserIdx].parts[0].text}`;
+      }
+
+      return contents;
+    }
+
     function buildContextualFallbackQuestion(thread, latestText) {
       const prevAssistantQuestions = thread.messages
         .filter((m) => m.role === 'assistant' && m.text && !m.text.startsWith('Mais Tempo — descobrir hoje'))
@@ -309,6 +381,25 @@
       return candidates.find((q) => !prevAssistantQuestions.includes(q)) || candidates[1];
     }
 
+    function startLoadingTimer() {
+      stopLoadingTimer();
+      loadingStartedAt = performance.now();
+      loadingTimerId = window.setInterval(() => {
+        const el = document.getElementById('loading-elapsed');
+        if (el && loadingStartedAt !== null) {
+          el.textContent = formatDuration(performance.now() - loadingStartedAt);
+        }
+      }, 250);
+    }
+
+    function stopLoadingTimer() {
+      if (loadingTimerId !== null) {
+        clearInterval(loadingTimerId);
+        loadingTimerId = null;
+      }
+      loadingStartedAt = null;
+    }
+
     async function analyzeWithGemini(thread, latestText) {
       const apiKey = ensureApiKey();
       if (!apiKey) {
@@ -318,97 +409,87 @@
         };
       }
 
-      const historyContents = thread.messages
-        .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.text && !m.text.startsWith('Mais Tempo — descobrir hoje')))
-        .map((m) => ({
-          role: m.role === 'user' ? 'user' : 'model',
-          parts: [{ text: m.text }]
-        }));
-
-      const existingSuggestion = thread.suggestionId
-        ? state.suggestions.find((s) => s.id === thread.suggestionId)
-        : null;
-
-      const contextNote = existingSuggestion
-        ? `\n[Sugestão anterior neste tópico — reavalie sem repetir se o contexto mudou: "${existingSuggestion.title}" | Descoberta: "${existingSuggestion.discovery}" | Antecipação: "${existingSuggestion.action}"]`
-        : '';
-
-      if (!historyContents.length || historyContents[historyContents.length - 1].role !== 'user') {
-        historyContents.push({
-          role: 'user',
-          parts: [{ text: latestText + contextNote }]
-        });
-      } else {
-        historyContents[historyContents.length - 1].parts[0].text += contextNote;
-      }
-
+      const contents = buildPayloadContents(thread, latestText);
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_INSTRUCTION }]
-          },
-          contents: historyContents,
-          generationConfig: {
-            temperature: 0.4,
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'OBJECT',
-              properties: {
-                kind: { type: 'STRING', enum: ['question', 'suggestion'] },
-                topicTitle: { type: 'STRING' },
-                questionText: { type: 'STRING' },
-                discovery: { type: 'STRING' },
-                action: { type: 'STRING' },
-                dueLabel: { type: 'STRING' }
-              },
-              required: ['kind', 'topicTitle']
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: SYSTEM_INSTRUCTION }]
+            },
+            contents,
+            generationConfig: {
+              temperature: 0.35,
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  kind: { type: 'STRING', enum: ['question', 'suggestion'] },
+                  topicTitle: { type: 'STRING' },
+                  questionText: { type: 'STRING' },
+                  discovery: { type: 'STRING' },
+                  action: { type: 'STRING' },
+                  dueLabel: { type: 'STRING' }
+                },
+                required: ['kind', 'topicTitle']
+              }
             }
-          }
-        })
-      });
+          })
+        });
 
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
-        const apiMessage = errData?.error?.message || `Erro HTTP ${response.status}`;
-        if (response.status === 400 || response.status === 401 || response.status === 403) {
-          state.geminiApiKey = '';
-          saveState();
+        if (!response.ok) {
+          const errData = await response.json().catch(() => ({}));
+          const apiMessage = errData?.error?.message || `Erro HTTP ${response.status}`;
+          if (response.status === 401 || response.status === 403) {
+            state.geminiApiKey = '';
+            saveState();
+          }
+          throw new Error(apiMessage);
         }
-        throw new Error(apiMessage);
-      }
 
-      const data = await response.json();
-      const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawJson) {
-        throw new Error('Resposta vazia do modelo');
-      }
+        const data = await response.json();
+        const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawJson) {
+          throw new Error('Resposta vazia do modelo');
+        }
 
-      const parsed = JSON.parse(rawJson);
+        const parsed = JSON.parse(rawJson);
 
-      if (parsed.kind === 'suggestion' && parsed.discovery && parsed.action) {
+        if (parsed.kind === 'suggestion' && parsed.discovery && parsed.action) {
+          return {
+            kind: 'suggestion',
+            topicTitle: parsed.topicTitle || latestText,
+            text: `Descoberta: ${parsed.discovery}\n\nAntecipação: ${parsed.action}`,
+            suggestion: {
+              title: parsed.topicTitle || latestText,
+              discovery: parsed.discovery,
+              action: parsed.action,
+              status: 'pendente',
+              dueLabel: parsed.dueLabel || 'Antecipação'
+            }
+          };
+        }
+
         return {
-          kind: 'suggestion',
-          topicTitle: parsed.topicTitle || latestText,
-          text: `Descoberta: ${parsed.discovery}\n\nAntecipação: ${parsed.action}`,
-          suggestion: {
-            title: parsed.topicTitle || latestText,
-            discovery: parsed.discovery,
-            action: parsed.action,
-            status: 'pendente',
-            dueLabel: parsed.dueLabel || 'Antecipação'
-          }
+          kind: 'question',
+          topicTitle: parsed.topicTitle || thread.title,
+          text: (parsed.questionText && parsed.questionText.trim()) || buildContextualFallbackQuestion(thread, latestText)
         };
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          throw new Error(`Tempo limite esgotado (${REQUEST_TIMEOUT_MS / 1000}s)`);
+        }
+        throw err;
+      } finally {
+        clearTimeout(timeoutId);
       }
-
-      return {
-        kind: 'question',
-        topicTitle: parsed.topicTitle || thread.title,
-        text: (parsed.questionText && parsed.questionText.trim()) || buildContextualFallbackQuestion(thread, latestText)
-      };
     }
 
     async function handleSend(event) {
@@ -430,12 +511,16 @@
       input.value = '';
       isSending = true;
       btnEnviar.disabled = true;
+      startLoadingTimer();
       saveState();
-      render();
+      renderConversation(thread);
       scrollChatToBottom();
+
+      const startedAt = performance.now();
 
       try {
         const result = await analyzeWithGemini(thread, text);
+        const elapsedMs = Math.round(performance.now() - startedAt);
 
         if (result.topicTitle) {
           const cleanTitle = String(result.topicTitle).trim();
@@ -468,20 +553,25 @@
           thread.messages.push({
             role: 'assistant',
             text: result.text,
-            suggestionId: existing.id
+            suggestionId: existing.id,
+            responseTimeMs: elapsedMs
           });
         } else {
           thread.messages.push({
             role: 'assistant',
-            text: result.text
+            text: result.text,
+            responseTimeMs: elapsedMs
           });
         }
       } catch (err) {
+        const elapsedMs = Math.round(performance.now() - startedAt);
         thread.messages.push({
           role: 'assistant',
-          text: `Não consegui concluir a análise agora (${err.message || 'falha de conexão'}). Tente enviar novamente.`
+          text: `Não consegui concluir a análise agora (${err.message || 'falha de conexão'}). Suas mensagens e antecipações anteriores continuam intactas — tente enviar novamente.`,
+          responseTimeMs: elapsedMs
         });
       } finally {
+        stopLoadingTimer();
         isSending = false;
         btnEnviar.disabled = false;
         saveState();
@@ -566,7 +656,7 @@
 
     function renderConversation(thread) {
       const container = document.getElementById('chat-messages');
-      container.innerHTML = thread.messages.map((m) => {
+      const messagesHtml = thread.messages.map((m) => {
         if (m.role === 'user') {
           return `
             <div class="flex justify-end">
@@ -579,6 +669,7 @@
 
         const sug = m.suggestionId ? state.suggestions.find((s) => s.id === m.suggestionId) : null;
         const statusText = sug ? sug.status : null;
+        const elapsedLabel = typeof m.responseTimeMs === 'number' ? formatDuration(m.responseTimeMs) : '';
 
         const actionsHtml = sug
           ? `
@@ -599,15 +690,38 @@
           `
           : '';
 
+        const metaHtml = elapsedLabel
+          ? `<div class="mt-1.5 text-[11px] text-stone-400 text-right">Resposta em ${escapeHtml(elapsedLabel)}</div>`
+          : '';
+
         return `
           <div class="flex justify-start">
             <div class="max-w-[88%] rounded-2xl rounded-bl-md bg-white border border-areia-200 text-stone-800 px-3.5 py-2.5 text-sm whitespace-pre-line leading-relaxed shadow-2xs">
               ${escapeHtml(m.text)}
               ${actionsHtml}
+              ${metaHtml}
             </div>
           </div>
         `;
       }).join('');
+
+      const currentElapsed = isSending && loadingStartedAt !== null
+        ? formatDuration(performance.now() - loadingStartedAt)
+        : '0.0s';
+
+      const loadingHtml = isSending
+        ? `
+          <div id="loading-bubble" class="flex justify-start">
+            <div class="rounded-2xl rounded-bl-md bg-white border border-areia-200 text-stone-600 px-3.5 py-2.5 text-xs flex items-center gap-2 shadow-2xs">
+              <span class="inline-block w-2 h-2 rounded-full bg-petroleo-600 animate-pulse"></span>
+              <span>Analisando contexto...</span>
+              <span id="loading-elapsed" class="text-stone-400 font-medium">${escapeHtml(currentElapsed)}</span>
+            </div>
+          </div>
+        `
+        : '';
+
+      container.innerHTML = messagesHtml + loadingHtml;
     }
 
     function renderSuggestions() {
