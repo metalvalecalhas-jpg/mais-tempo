@@ -79,7 +79,7 @@
         <textarea
           id="chat-input"
           rows="2"
-          placeholder="Conte uma situação que vai acontecer nos próximos dias..."
+          placeholder="Conte uma situação que está acontecendo ou que vai chegar..."
           class="flex-1 resize-none rounded-2xl border border-areia-300 bg-white px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:border-petroleo-600"
         ></textarea>
         <button
@@ -110,7 +110,18 @@
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_antecipacao_v1';
+    const STORAGE_KEY = 'mais_tempo_antecipacao_v2';
+
+    // Ponto de extensão opcional caso deseje conectar uma função/API de IA externa no futuro.
+    const AI_CONFIG = {
+      enabled: false,
+      endpoint: '',
+      systemInstruction:
+        'Você é o Mais Tempo. Identifique a natureza da situação (problema ativo, preparação/deslocamento futuro, ' +
+        'fabricação/execução ou compromisso/pendência) antes de responder. Faça perguntas curtas, uma de cada vez, ' +
+        'apenas quando faltarem informações relevantes àquela natureza. Não invente fatos nem trate problemas ativos ' +
+        'como eventos futuros ou deslocamentos.'
+    };
 
     function getWelcomeMessages() {
       return [
@@ -118,7 +129,7 @@
           role: 'assistant',
           text:
             'Mais Tempo — descobrir hoje o que pode melhorar sua vida amanhã.\n\n' +
-            'Me conte com suas palavras uma situação que está chegando ou que você precisa resolver. Não precisa organizar tudo antes: eu observo o que pode faltar, evitar retrabalho ou poupar deslocamento, e faço uma pergunta curta de cada vez quando precisar.'
+            'Me conte com suas palavras o que está acontecendo ou o que você precisa encarar. Eu procuro entender o tipo de situação primeiro, faço uma pergunta curta de cada vez quando precisar e aponto o que vale antecipar.'
         }
       ];
     }
@@ -128,7 +139,7 @@
         rawNotes: [],
         askedQuestions: [],
         turnCount: 0,
-        suggestionCreated: false
+        nature: null
       };
     }
 
@@ -156,7 +167,7 @@
                 rawNotes: Array.isArray(parsed.situation.rawNotes) ? parsed.situation.rawNotes : [],
                 askedQuestions: Array.isArray(parsed.situation.askedQuestions) ? parsed.situation.askedQuestions : [],
                 turnCount: Number(parsed.situation.turnCount) || 0,
-                suggestionCreated: Boolean(parsed.situation.suggestionCreated)
+                nature: typeof parsed.situation.nature === 'string' ? parsed.situation.nature : null
               }
             : createInitialSituation(),
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
@@ -202,109 +213,209 @@
       render();
     }
 
-    function analyzeSituation(allText, latestText) {
-      const text = allText.toLowerCase();
-      const latest = latestText.toLowerCase();
+    /**
+     * Classifica a natureza da situação a partir do texto mais recente e do histórico da situação ativa.
+     * Retorna: 'active_problem' | 'fabrication' | 'future_prep' | 'general_pending'
+     */
+    function detectSituationNature(latestLower, allLower) {
+      const activeProblemRegex =
+        /\b(vazamento|vazando|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de água|falta de agua|sem água|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente)\b/;
 
-      const hasFabrication = /\b(fabricar|fazer|produzir|montar|cortar|soldar|medida|medidas|peça|peca|suporte|portão|portao|calha|estrutura|cliente|modelo|encomenda)\b/.test(text);
-      const hasTripOrPlace = /\b(roça|roca|sítio|sitio|fazenda|viagem|viajar|ano novo|feriado|ir até|passar em|casa|lote|terreno)\b/.test(text);
-      const hasRoutineOrDeadline = /\b(prazo|entrega|hoje|amanhã|amanha|semana|prova|trabalho|reunião|reuniao|consulta|pagamento|conta)\b/.test(text);
+      const fabricationRegex =
+        /\b(fabricar|fazer|produzir|montar|cortar|soldar|medida|medidas|peça|peca|suporte|portão|portao|calha|estrutura|encomenda|oficina|serralheria)\b/;
 
-      const mentionsMissingInfo = /\b(falta|faltam|faltando|não sei|nao sei|ainda não|ainda nao|dúvida|duvida|conferir|checar|medir|ver se)\b/.test(text);
-      const mentionsRouteOrPassBy = /\b(passo|passar|caminho|perto|frente|rua|cidade|ir lá|ir la|de passagem)\b/.test(text);
-      const mentionsDependency = /\b(depende|esperando|cliente|dono|irmão|irmao|mãe|mae|equipe|alguém|alguem|loja|fornecedor|entrega)\b/.test(text);
-      const mentionsUtilityCheck = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|documento)\b/.test(text);
-      const mentionsWhen = /\b(hoje|amanhã|amanha|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|semana|dia \d+|\d+\/\d+|ano novo|natal|mês|mes)\b/.test(text);
+      const futurePrepRegex =
+        /\b(roça|roca|sítio|sitio|fazenda|viagem|viajar|ano novo|feriado|passeio|ir até|ir para|passar em|amanhã|amanha|semana que vem|próxima semana|proxima semana|dia \d+|\d+\/\d+)\b/;
 
-      // Perguntas curtas, uma de cada vez, apenas quando ainda faltam dados claros
-      if (!state.situation.askedQuestions.includes('missing_or_check') && !mentionsMissingInfo && (hasFabrication || hasTripOrPlace || hasRoutineOrDeadline)) {
-        state.situation.askedQuestions.push('missing_or_check');
-        if (hasFabrication) {
-          return {
-            kind: 'question',
-            text: 'Você já tem todas as medidas e detalhes fechados, ou ainda falta conferir alguma medida ou peça original?'
-          };
-        }
-        if (hasTripOrPlace) {
-          return {
-            kind: 'question',
-            text: 'Há algo lá no local ou no caminho (como água, energia, internet, chave ou material) que você precisa conferir antes?'
-          };
-        }
-        return {
-          kind: 'question',
-          text: 'Existe algum dado, confirmação de outra pessoa ou material que ainda está pendente nisso?'
-        };
-      }
+      if (activeProblemRegex.test(latestLower)) return 'active_problem';
+      if (fabricationRegex.test(latestLower)) return 'fabrication';
+      if (futurePrepRegex.test(latestLower)) return 'future_prep';
 
-      if (!state.situation.askedQuestions.includes('route_or_timing') && !mentionsRouteOrPassBy && !mentionsWhen && state.situation.turnCount >= 1) {
-        state.situation.askedQuestions.push('route_or_timing');
-        return {
-          kind: 'question',
-          text: 'Quando isso vai acontecer, e você já passa perto ou tem outro deslocamento previsto na mesma região?'
-        };
-      }
+      // Em turnos de resposta (ex.: respondendo à pergunta do app), mantém a natureza já aberta
+      if (state.situation.nature) return state.situation.nature;
 
-      // Quando já há elementos suficientes, entrega descoberta + sugestão prática sem inventar fatos
-      const discoveries = [];
-      const actions = [];
+      if (activeProblemRegex.test(allLower)) return 'active_problem';
+      if (fabricationRegex.test(allLower)) return 'fabrication';
+      if (futurePrepRegex.test(allLower)) return 'future_prep';
 
-      if (hasFabrication && mentionsMissingInfo) {
-        discoveries.push('Há informação incompleta antes da execução, o que costuma gerar retrabalho ou peça fora do padrão.');
-        actions.push(
-          mentionsRouteOrPassBy
-            ? 'Aproveite um trajeto que você já faz perto ou de passagem para conferir o modelo/medidas que faltam antes de iniciar a fabricação.'
-            : 'Confirme as medidas ou o modelo original antes de cortar ou produzir, evitando refazer o serviço depois.'
-        );
-      }
+      return 'general_pending';
+    }
 
-      if (hasTripOrPlace && mentionsUtilityCheck) {
-        discoveries.push('Checar condições básicas com antecedência evita surpresa na chegada ou viagem à toa.');
-        actions.push(
-          mentionsRouteOrPassBy
-            ? 'Faça uma checagem rápida do que você citou (água, energia, internet ou acesso) quando passar pelo local ou antes do dia de ir.'
-            : 'Separe o que precisa ser conferido ou levado antes do dia de ir para não resolver tudo na correria.'
-        );
-      }
-
-      if (mentionsDependency) {
-        discoveries.push('Parte do andamento depende de outra pessoa ou etapa externa, o que pode travar o prazo se ficar para última hora.');
-        actions.push('Confirme o que depende de terceiros o quanto antes para não perder tempo esperando no dia limite.');
-      }
-
-      if (discoveries.length === 0) {
-        if (mentionsMissingInfo || mentionsUtilityCheck) {
-          discoveries.push('Você já identificou pontos que merecem conferência antes da hora.');
-          actions.push(
-            mentionsRouteOrPassBy
-              ? 'Junte o que precisa ser visto no mesmo deslocamento para economizar tempo e ida extra.'
-              : 'Resolva primeiro o ponto que pode gerar atraso ou retrabalho se ficar para depois.'
-          );
-        } else {
-          discoveries.push('Pelo que você contou até aqui, o ponto principal é não deixar o que é crítico para a última hora.');
-          actions.push('Defina qual é a primeira conferência ou providência simples que evita dor de cabeça lá na frente.');
-        }
-      }
+    function analyzeSituation(notes, latestText) {
+      const latestLower = latestText.toLowerCase();
+      const allLower = notes.join(' ').toLowerCase();
+      const nature = detectSituationNature(latestLower, allLower);
+      state.situation.nature = nature;
 
       const shortTitle = latestText.trim().length > 68
         ? latestText.trim().slice(0, 65).trim() + '...'
         : latestText.trim();
 
-      const replyText =
-        `O que notei: ${discoveries[0]}\n\n` +
-        `Oportunidade de antecipação: ${actions[0]}\n\n` +
-        `Se quiser me contar mais algum detalhe (como prazo, local ou o que já está pronto), podemos afinar. Caso contrário, diga o que você quer fazer com esta sugestão:`;
+      // 1. PROBLEMA ATIVO / EM ANDAMENTO (ex.: vazamento em caixa d'água)
+      if (nature === 'active_problem') {
+        const hasLocationOrSource = /\b(tampa|boia|bóia|registro|cano|conexão|conexao|fundo|lateral|rachadura|furo|telhado|laje|quintal|casa|roça|roca|em cima|onde)\b/.test(allLower);
+        const hasImpactOrContainment = /\b(molhando|escorrendo|perdendo|gotejando|balde|fechar|fechei|desliguei|esvaziar|risco|estrutura|umidade|chão|chao|infiltração|infiltracao)\b/.test(allLower);
+
+        if (!hasLocationOrSource && !state.situation.askedQuestions.includes('problem_location_impact')) {
+          state.situation.askedQuestions.push('problem_location_impact');
+          return {
+            kind: 'question',
+            text: 'Você já sabe onde exatamente está o vazamento (como boia, registro, cano ou corpo da caixa) e o que ele está molhando ou afetando agora?'
+          };
+        }
+
+        if (!hasImpactOrContainment && !state.situation.askedQuestions.includes('problem_containment')) {
+          state.situation.askedQuestions.push('problem_containment');
+          return {
+            kind: 'question',
+            text: 'Já dá para reduzir ou conter o fluxo agora (fechando entrada/registro, desviando água ou esvaziando parte) até resolver em definitivo?'
+          };
+        }
+
+        const discovery = hasLocationOrSource
+          ? 'Em vazamento ativo, identificar o ponto exato e o que está sendo afetado evita perda maior de água e danos na estrutura ou ao redor.'
+          : 'Por se tratar de um problema que já está ocorrendo, o foco imediato é conter o impacto antes que a água cause dano maior ou desperdício.';
+
+        const action = hasImpactOrContainment
+          ? 'Mantenha a contenção ativa, separe o material ou peça necessária para o reparo definitivo e verifique se há risco de infiltração ou queda de pressão.'
+          : 'Confira o ponto de origem do vazamento, aplique uma medida provisória para reduzir a perda de água e avalie o que está sofrendo umidade ou risco.';
+
+        return {
+          kind: 'suggestion',
+          text:
+            `O que notei: ${discovery}\n\n` +
+            `Medida de antecipação: ${action}\n\n` +
+            `Se quiser me contar mais algum detalhe do que você viu lá, podemos refinar. Como você quer tratar esta sugestão?`,
+          suggestion: {
+            id: String(Date.now()),
+            title: shortTitle,
+            discovery,
+            action,
+            status: 'pendente',
+            dueLabel: 'Problema ativo'
+          }
+        };
+      }
+
+      // 2. FABRICAÇÃO / EXECUÇÃO TÉCNICA / SERVIÇO
+      if (nature === 'fabrication') {
+        const hasMissingSpecs = /\b(falta|faltam|faltando|medida|medidas|não sei|nao sei|dúvida|duvida|conferir|checar|modelo|foto)\b/.test(allLower);
+        const hasRoute = /\b(passo|passar|caminho|perto|frente|rua|loja|cliente|ir lá|ir la|de passagem)\b/.test(allLower);
+
+        if (!hasMissingSpecs && !state.situation.askedQuestions.includes('fab_specs')) {
+          state.situation.askedQuestions.push('fab_specs');
+          return {
+            kind: 'question',
+            text: 'Você já tem todas as medidas e especificações fechadas, ou ainda falta conferir algum dado ou modelo original?'
+          };
+        }
+
+        if (hasMissingSpecs && !hasRoute && !state.situation.askedQuestions.includes('fab_route')) {
+          state.situation.askedQuestions.push('fab_route');
+          return {
+            kind: 'question',
+            text: 'Você já tem algum trajeto previsto perto do local ou do cliente onde possa conferir isso sem fazer viagem exclusiva?'
+          };
+        }
+
+        const discovery = hasMissingSpecs
+          ? 'Iniciar fabricação ou corte com medida ou referência pendente aumenta a chance de peça fora do esquadro ou retrabalho.'
+          : 'Organizar conferências e materiais antes de iniciar a execução reduz paradas no meio do serviço.';
+
+        const action = hasRoute
+          ? 'Aproveite o deslocamento já previsto pela região para conferir o que falta antes de começar a fabricar, evitando ida extra e retrabalho.'
+          : 'Feche as medidas e conferências pendentes antes de cortar ou montar, garantindo que o material não seja desperdiçado.';
+
+        return {
+          kind: 'suggestion',
+          text:
+            `O que notei: ${discovery}\n\n` +
+            `Oportunidade de antecipação: ${action}\n\n` +
+            `Quer me dizer mais algum detalhe da fabricação ou escolher uma ação abaixo?`,
+          suggestion: {
+            id: String(Date.now()),
+            title: shortTitle,
+            discovery,
+            action,
+            status: 'pendente',
+            dueLabel: 'Execução / fabricação'
+          }
+        };
+      }
+
+      // 3. PREPARAÇÃO / DESLOCAMENTO / COMPROMISSO FUTURO
+      if (nature === 'future_prep') {
+        const hasChecks = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|conferir|checar|levar|preparar)\b/.test(allLower);
+        const hasRouteOrTiming = /\b(passo|passar|caminho|perto|frente|hoje|amanhã|amanha|semana|dia \d+|\d+\/\d+|ano novo|feriado)\b/.test(allLower);
+
+        if (!hasChecks && !state.situation.askedQuestions.includes('prep_checks')) {
+          state.situation.askedQuestions.push('prep_checks');
+          return {
+            kind: 'question',
+            text: 'Há algum ponto no local ou no caminho (como água, energia, internet, acesso ou itens para levar) que vale conferir antes?'
+          };
+        }
+
+        if (!hasRouteOrTiming && !state.situation.askedQuestions.includes('prep_timing')) {
+          state.situation.askedQuestions.push('prep_timing');
+          return {
+            kind: 'question',
+            text: 'Quando você pretende ir ou fazer isso, e você já passa pela região antes?'
+          };
+        }
+
+        const discovery = hasChecks
+          ? 'Verificar condições do local e o que precisa ir junto antes da data evita surpresa na chegada ou volta por falta de item básico.'
+          : 'Antecipar o que depende do local ou do trajeto evita correria na véspera do compromisso.';
+
+        const action = hasRouteOrTiming
+          ? 'Combine a conferência ou o preparo com a data e os deslocamentos que você já tem previstos para não perder tempo extra.'
+          : 'Separe o que precisa ser conferido ou providenciado antes da ida para chegar com o essencial resolvido.';
+
+        return {
+          kind: 'suggestion',
+          text:
+            `O que notei: ${discovery}\n\n` +
+            `Oportunidade de antecipação: ${action}\n\n` +
+            `Se quiser acrescentar algum detalhe da ida ou do local, pode mandar. O que você decide para esta sugestão?`,
+          suggestion: {
+            id: String(Date.now()),
+            title: shortTitle,
+            discovery,
+            action,
+            status: 'pendente',
+            dueLabel: 'Preparação futura'
+          }
+        };
+      }
+
+      // 4. SITUAÇÃO GERAL / PENDÊNCIA
+      const hasDependencyOrGap = /\b(falta|faltam|depende|esperando|dúvida|duvida|preciso|ver|confirmar|resolver)\b/.test(allLower);
+
+      if (!hasDependencyOrGap && !state.situation.askedQuestions.includes('general_gap')) {
+        state.situation.askedQuestions.push('general_gap');
+        return {
+          kind: 'question',
+          text: 'O que nessa situação ainda está sem definição ou depende de você conferir antes de seguir?'
+        };
+      }
+
+      const discovery = 'Separar o que já está claro do que ainda está em aberto ajuda a enxergar onde pode travar depois.';
+      const action = 'Resolva ou confirme primeiro o ponto que destrava o restante, deixando o que não é imediato para depois.';
 
       return {
         kind: 'suggestion',
-        text: replyText,
+        text:
+          `O que notei: ${discovery}\n\n` +
+          `Oportunidade de antecipação: ${action}\n\n` +
+          `Se quiser detalhar mais um ponto, estou aqui. Como você quer encaminhar esta sugestão?`,
         suggestion: {
           id: String(Date.now()),
           title: shortTitle,
-          discovery: discoveries[0],
-          action: actions[0],
+          discovery,
+          action,
           status: 'pendente',
-          dueLabel: 'Aguardando decisão'
+          dueLabel: 'Em análise'
         }
       };
     }
@@ -319,7 +430,7 @@
         item.dueLabel = 'Aceita';
         state.messages.push({
           role: 'assistant',
-          text: `Certo, você aceitou esta antecipação: "${item.title}". Se quiser, me diga quando pretende fazer isso ou o que vem em seguida.`
+          text: `Certo, você aceitou esta sugestão: "${item.title}". Se quiser, me diga qual é o próximo passo que você vai tomar agora.`
         });
         showToast('Sugestão aceita.');
       } else if (decision === 'adiada') {
@@ -327,7 +438,7 @@
         item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada';
         state.messages.push({
           role: 'assistant',
-          text: `Combinado, adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Ela continua registrada em Sugestões para quando você quiser retomar.`
+          text: `Combinado, adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Ela fica salva em Sugestões para quando você quiser retomar.`
         });
         showToast(`Sugestão adiada (${item.dueLabel.toLowerCase()}).`);
       } else if (decision === 'descartada') {
@@ -335,7 +446,7 @@
         item.dueLabel = 'Descartada';
         state.messages.push({
           role: 'assistant',
-          text: `Entendido, descartei "${item.title}". Quer me contar outro detalhe dessa situação ou mudar o foco?`
+          text: `Entendido, descartei "${item.title}". Quer me contar outro detalhe ou ajustar o foco dessa situação?`
         });
         showToast('Sugestão descartada.');
       } else {
@@ -361,8 +472,7 @@
         state.situation.rawNotes.push(text);
         state.situation.turnCount += 1;
 
-        const combinedNotes = state.situation.rawNotes.join(' ');
-        const result = analyzeSituation(combinedNotes, text);
+        const result = analyzeSituation(state.situation.rawNotes, text);
 
         if (result.kind === 'suggestion' && result.suggestion) {
           state.suggestions.unshift(result.suggestion);
