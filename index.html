@@ -126,6 +126,27 @@
   <script>
     const STORAGE_KEY = 'mais_tempo_antecipacao_v4';
 
+    const AI_INTERPRETATION_RULES = Object.freeze({
+      steps: [
+        'INTERPRETAR_A_MENSAGEM',
+        'IDENTIFICAR_NATUREZA_SITUACAO',
+        'IDENTIFICAR_O_QUE_MERECE_ATENCAO',
+        'DECIDIR_SE_PRECISA_PERGUNTAR',
+        'GERAR_ANTECIPACAO'
+      ],
+      natures: [
+        'greeting_only',
+        'active_problem',
+        'future_situation',
+        'intention_project',
+        'commitment_responsibility',
+        'doubt_concern',
+        'early_idea',
+        'insufficient_info'
+      ],
+      maxQuestionsPerTurn: 1
+    });
+
     function getWelcomeMessages() {
       return [
         {
@@ -146,6 +167,7 @@
         askedQuestions: [],
         turnCount: 0,
         nature: null,
+        lastSuggestionSignature: null,
         suggestionId: null
       };
     }
@@ -170,7 +192,13 @@
         if (!raw) return createDefaultState();
         const parsed = JSON.parse(raw);
         const threads = Array.isArray(parsed.threads) && parsed.threads.length
-          ? parsed.threads
+          ? parsed.threads.map((t) => ({
+              ...createThread(t.id, t.title),
+              ...t,
+              messages: Array.isArray(t.messages) ? t.messages : [],
+              rawNotes: Array.isArray(t.rawNotes) ? t.rawNotes : [],
+              askedQuestions: Array.isArray(t.askedQuestions) ? t.askedQuestions : []
+            }))
           : createDefaultState().threads;
         const activeThreadId = threads.some((t) => t.id === parsed.activeThreadId)
           ? parsed.activeThreadId
@@ -250,8 +278,8 @@
           {
             role: 'assistant',
             text:
-              `O que notei: ${suggestion.discovery}\n\n` +
-              `Medida de antecipação: ${suggestion.action}`,
+              `Descoberta: ${suggestion.discovery}\n\n` +
+              `Antecipação: ${suggestion.action}`,
             suggestionId: suggestion.id
           }
         ];
@@ -267,505 +295,559 @@
       render();
     }
 
-    function detectSituationNature(latestLower, allLower, currentNature) {
-      const activeProblemRegex =
-        /\b(vazamento|vazando|vaza|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de água|falta de agua|sem água|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente)\b/;
-
-      const fabricationRegex =
-        /\b(fabricar|fazer|produzir|montar|cortar|soldar|medida|medidas|peça|peca|suporte|portão|portao|calha|estrutura|encomenda|oficina|serralheria)\b/;
-
-      const futurePrepRegex =
-        /\b(roça|roca|sítio|sitio|fazenda|viagem|viajar|ano novo|feriado|passeio|ir até|ir para|passar em|amanhã|amanha|semana que vem|próxima semana|proxima semana|dia \d+|\d+\/\d+)\b/;
-
-      if (activeProblemRegex.test(latestLower)) return 'active_problem';
-      if (fabricationRegex.test(latestLower)) return 'fabrication';
-      if (futurePrepRegex.test(latestLower)) return 'future_prep';
-
-      if (currentNature) return currentNature;
-
-      if (activeProblemRegex.test(allLower)) return 'active_problem';
-      if (fabricationRegex.test(allLower)) return 'fabrication';
-      if (futurePrepRegex.test(allLower)) return 'future_prep';
-
-      return 'general_pending';
+    function normalizeText(text) {
+      return String(text || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
     }
 
-    function analyzeSituation(thread, latestText) {
-      const latestLower = latestText.toLowerCase();
-      const allLower = thread.rawNotes.join(' ').toLowerCase();
-      const nature = detectSituationNature(latestLower, allLower, thread.nature);
-      thread.nature = nature;
+    function isGreetingMessage(text) {
+      const clean = normalizeText(text).replace(/[!?.]+$/g, '');
+      return /^(oi|ola|eai|e ai|fala|salve|bom dia|boa tarde|boa noite|tudo bem|td bem|opa|hey|hello)$/.test(clean);
+    }
 
-      const baseTitle = (thread.rawNotes[0] || latestText).trim();
-      const shortTitle = baseTitle.length > 68 ? baseTitle.slice(0, 65).trim() + '...' : baseTitle;
-      thread.title = shortTitle;
+    function hasSubstantialContext(text) {
+      const clean = normalizeText(text);
+      if (!clean || isGreetingMessage(clean)) return false;
+      const words = clean.split(' ').filter(Boolean);
+      return words.length >= 2 || clean.length >= 8;
+    }
 
-      if (nature === 'active_problem') {
-        const hasLocationOrImpact = /\b(tampa|boia|bóia|registro|cano|conexão|conexao|fundo|lateral|rachadura|furo|telhado|laje|quintal|casa|roça|roca|em cima|onde|molhando|escorrendo|perdendo|gotejando|infiltração|infiltracao|chão|chao|umidade)\b/.test(allLower);
-        const hasContainment = /\b(balde|fechar|fechei|desliguei|esvaziar|risco|contenção|contencao|provisór|provisor|parar|reduzir|registro da rua|boia|bóia)\b/.test(allLower);
+    function detectSituationNature(latestLower, allLower, currentNature, latestText) {
+      const activeProblemRegex =
+        /\b(vazamento|vazando|vaza|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de agua|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente|infiltracao|nao esta funcionando|nao funciona)\b/;
 
-        if (!hasLocationOrImpact && !thread.askedQuestions.includes('problem_location_impact')) {
-          thread.askedQuestions.push('problem_location_impact');
-          return {
-            kind: 'question',
-            text: 'Onde exatamente está o vazamento (na tampa, boia, registro, cano ou corpo da caixa) e o que ele está molhando ou afetando agora?'
-          };
-        }
+      const intentionProjectRegex =
+        /\b(reiniciando|retomando|comecando|iniciando|montando|abrindo|projeto|plano|meta|objetivo|aos poucos|clt|empresa|negocio|loja)\b/;
 
-        if (!hasContainment && !thread.askedQuestions.includes('problem_containment')) {
-          thread.askedQuestions.push('problem_containment');
-          return {
-            kind: 'question',
-            text: 'Já dá para aplicar alguma medida provisória agora para reduzir a perda de água ou o dano (como fechar entrada/registro, desviar água ou esvaziar parte)?'
-          };
-        }
+      const commitmentRegex =
+        /\b(preciso entregar|entregar|levar|pagar|cobrar|enviar|mandar|comparecer|reuniao|compromisso|prazo|agendado|marcado|combinado|grafica|cliente|fornecedor)\b/;
 
-        const discovery = hasLocationOrImpact
-          ? 'Em vazamento ativo, saber o ponto exato e o que está sendo afetado ajuda a evitar desperdício maior de água e danos por umidade.'
-          : 'Como o vazamento já está ocorrendo, o foco imediato é conter a saída de água e reduzir o impacto antes que o dano aumente.';
+      const doubtConcernRegex =
+        /\b(duvida|incerto|inseguro|receio|preocupado|preocupacao|nao sei se|será que|sera que|como funciona|vale a pena)\b/;
 
-        const action = hasContainment
-          ? 'Mantenha a contenção provisória ativa, observe se o nível ou o ponto de fuga muda e separe o material necessário para o reparo definitivo.'
-          : 'Localize o ponto exato da perda de água, adote uma contenção provisória imediata e verifique se há risco para laje, parede, fiação ou reserva de água.';
+      const earlyIdeaRegex =
+        /\b(ideia|pensei em|talvez|quem sabe|imagino|criar um|testar um|prototipo|rascunho)\b/;
 
-        return {
-          kind: 'suggestion',
-          text:
-            `O que notei: ${discovery}\n\n` +
-            `Medida de antecipação: ${action}\n\n` +
-            `Se quiser me contar mais algum detalhe do que você observou, podemos refinar. Como você quer tratar esta sugestão?`,
-          suggestion: {
-            title: shortTitle,
-            discovery,
-            action,
-            status: 'pendente',
-            dueLabel: 'Problema ativo'
-          }
-        };
+      const futureSituationRegex =
+        /\b(roca|sitio|fazenda|viagem|viajar|ano novo|feriado|passeio|ir ate|ir para|passar em|amanha|semana que vem|proxima semana|dia \d+|\d+\/\d+|ferias)\b/;
+
+      const fabricationRegex =
+        /\b(fabricar|produzir|montar|cortar|soldar|medida|medidas|peca|suporte|portao|calha|estrutura|encomenda|oficina|serralheria)\b/;
+
+      const hasExplicitSituationCue =
+        activeProblemRegex.test(latestLower) ||
+        intentionProjectRegex.test(latestLower) ||
+        commitmentRegex.test(latestLower) ||
+        doubtConcernRegex.test(latestLower) ||
+        earlyIdeaRegex.test(latestLower) ||
+        futureSituationRegex.test(latestLower) ||
+        fabricationRegex.test(latestLower);
+
+      if (isGreetingMessage(latestText)) {
+        if (currentNature && currentNature !== 'greeting_only') return currentNature;
+        return 'greeting_only';
       }
 
-      if (nature === 'fabrication') {
-        const hasMissingSpecs = /\b(falta|faltam|faltando|medida|medidas|não sei|nao sei|dúvida|duvida|conferir|checar|modelo|foto)\b/.test(allLower);
-        const hasRoute = /\b(passo|passar|caminho|perto|frente|rua|loja|cliente|ir lá|ir la|de passagem)\b/.test(allLower);
-
-        if (!hasMissingSpecs && !thread.askedQuestions.includes('fab_specs')) {
-          thread.askedQuestions.push('fab_specs');
-          return {
-            kind: 'question',
-            text: 'Você já tem todas as medidas e especificações fechadas, ou ainda falta conferir algum dado ou modelo original?'
-          };
-        }
-
-        if (hasMissingSpecs && !hasRoute && !thread.askedQuestions.includes('fab_route')) {
-          thread.askedQuestions.push('fab_route');
-          return {
-            kind: 'question',
-            text: 'Você já tem algum trajeto previsto perto do local ou do cliente onde possa conferir isso sem fazer viagem exclusiva?'
-          };
-        }
-
-        const discovery = hasMissingSpecs
-          ? 'Iniciar fabricação ou corte com medida ou referência pendente aumenta a chance de peça fora do esquadro ou retrabalho.'
-          : 'Organizar conferências e materiais antes de iniciar a execução reduz paradas no meio do serviço.';
-
-        const action = hasRoute
-          ? 'Aproveite o deslocamento já previsto pela região para conferir o que falta antes de começar a fabricar, evitando ida extra e retrabalho.'
-          : 'Feche as medidas e conferências pendentes antes de cortar ou montar, garantindo que o material não seja desperdiçado.';
-
-        return {
-          kind: 'suggestion',
-          text:
-            `O que notei: ${discovery}\n\n` +
-            `Oportunidade de antecipação: ${action}\n\n` +
-            `Quer me dizer mais algum detalhe da fabricação ou escolher uma ação abaixo?`,
-          suggestion: {
-            title: shortTitle,
-            discovery,
-            action,
-            status: 'pendente',
-            dueLabel: 'Execução / fabricação'
-          }
-        };
+      if (!hasSubstantialContext(latestText) && !currentNature) {
+        return 'insufficient_info';
       }
 
-      if (nature === 'future_prep') {
-        const hasChecks = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|conferir|checar|levar|preparar)\b/.test(allLower);
-        const hasRouteOrTiming = /\b(passo|passar|caminho|perto|frente|hoje|amanhã|amanha|semana|dia \d+|\d+\/\d+|ano novo|feriado)\b/.test(allLower);
+      if (activeProblemRegex.test(latestLower)) return 'active_problem';
+      if (commitmentRegex.test(latestLower) && (/\b(ja esta pronto|pronto|entregar|levar|enviar)\b/.test(latestLower) || !intentionProjectRegex.test(latestLower))) {
+        return 'commitment_responsibility';
+      }
+      if (intentionProjectRegex.test(latestLower)) return 'intention_project';
+      if (doubtConcernRegex.test(latestLower)) return 'doubt_concern';
+      if (earlyIdeaRegex.test(latestLower)) return 'early_idea';
+      if (futureSituationRegex.test(latestLower)) return 'future_situation';
+      if (fabricationRegex.test(latestLower)) return 'fabrication';
 
-        if (!hasChecks && !thread.askedQuestions.includes('prep_checks')) {
-          thread.askedQuestions.push('prep_checks');
-          return {
-            kind: 'question',
-            text: 'Há algum ponto no local ou no caminho (como água, energia, internet, acesso ou itens para levar) que vale conferir antes?'
-          };
-        }
-
-        if (!hasRouteOrTiming && !thread.askedQuestions.includes('prep_timing')) {
-          thread.askedQuestions.push('prep_timing');
-          return {
-            kind: 'question',
-            text: 'Quando você pretende ir ou fazer isso, e você já passa pela região antes?'
-          };
-        }
-
-        const discovery = hasChecks
-          ? 'Verificar condições do local e o que precisa ir junto antes da data evita surpresa na chegada ou volta por falta de item básico.'
-          : 'Antecipar o que depende do local ou do trajeto evita correria na véspera do compromisso.';
-
-        const action = hasRouteOrTiming
-          ? 'Combine a conferência ou o preparo com a data e os deslocamentos que você já tem previstos para não perder tempo extra.'
-          : 'Separe o que precisa ser conferido ou providenciado antes da ida para chegar com o essencial resolvido.';
-
-        return {
-          kind: 'suggestion',
-          text:
-            `O que notei: ${discovery}\n\n` +
-            `Oportunidade de antecipação: ${action}\n\n` +
-            `Se quiser acrescentar algum detalhe da ida ou do local, pode mandar. O que você decide para esta sugestão?`,
-          suggestion: {
-            title: shortTitle,
-            discovery,
-            action,
-            status: 'pendente',
-            dueLabel: 'Preparação futura'
-          }
-        };
+      if (currentNature && currentNature !== 'greeting_only' && currentNature !== 'insufficient_info') {
+        return currentNature;
       }
 
-      const hasDependencyOrGap = /\b(falta|faltam|depende|esperando|dúvida|duvida|preciso|ver|confirmar|resolver)\b/.test(allLower);
+      if (activeProblemRegex.test(allLower)) return 'active_problem';
+      if (commitmentRegex.test(allLower)) return 'commitment_responsibility';
+      if (intentionProjectRegex.test(allLower)) return 'intention_project';
+      if (doubtConcernRegex.test(allLower)) return 'doubt_concern';
+      if (earlyIdeaRegex.test(allLower)) return 'early_idea';
+      if (futureSituationRegex.test(allLower)) return 'future_situation';
+      if (fabricationRegex.test(allLower)) return 'fabrication';
 
-      if (!hasDependencyOrGap && !thread.askedQuestions.includes('general_gap')) {
-        thread.askedQuestions.push('general_gap');
-        return {
-          kind: 'question',
-          text: 'O que nessa situação ainda está sem definição ou precisa de conferência antes de seguir?'
-        };
+      if (!hasExplicitSituationCue && !hasSubstantialContext(allLower)) {
+        return 'insufficient_info';
       }
 
-      const discovery = 'Separar o que já está claro do que ainda está em aberto ajuda a enxergar onde pode travar depois.';
-      const action = 'Resolva ou confirme primeiro o ponto que destrava o restante, deixando o que não é imediato para depois.';
+      return 'insufficient_info';
+    }
+
+    function askOnce(thread, key, questionText) {
+      if (!thread.askedQuestions.includes(key)) {
+        thread.askedQuestions.push(key);
+        return { kind: 'question', text: questionText };
+      }
+      return null;
+    }
+
+    function buildSuggestionResponse(thread, shortTitle, discovery, anticipation, dueLabel) {
+      const signature = `${discovery}|${anticipation}`;
+      const isRepeated = thread.lastSuggestionSignature === signature;
+      const finalAnticipation = isRepeated
+        ? `${anticipation} Com esse novo detalhe que você trouxe, ajuste o foco do próximo passo antes de avançar.`
+        : anticipation;
+
+      thread.lastSuggestionSignature = `${discovery}|${finalAnticipation}`;
 
       return {
         kind: 'suggestion',
         text:
-          `O que notei: ${discovery}\n\n` +
-          `Oportunidade de antecipação: ${action}\n\n` +
-          `Se quiser detalhar mais um ponto, estou aqui. Como você quer encaminhar esta sugestão?`,
+          `Descoberta: ${discovery}\n\n` +
+          `Antecipação: ${finalAnticipation}`,
         suggestion: {
           title: shortTitle,
           discovery,
-          action,
+          action: finalAnticipation,
           status: 'pendente',
-          dueLabel: 'Em análise'
+          dueLabel
         }
       };
     }
 
-    function decideSuggestion(id, decision, postponeDays = 0) {
-      const idx = state.suggestions.findIndex((s) => s.id === id);
-      if (idx === -1) return;
+    function analyzeSituation(thread, latestText) {
+      const latestLower = normalizeText(latestText);
+      const allNotes = thread.rawNotes.filter((n) => !isGreetingMessage(n));
+      const allLower = normalizeText(allNotes.join(' '));
+      const nature = detectSituationNature(latestLower, allLower, thread.nature, latestText);
+      thread.nature = nature;
 
-      const item = state.suggestions[idx];
-      const thread = state.threads.find((t) => t.id === item.threadId) || getActiveThread();
-
-      if (decision === 'aceita') {
-        item.status = 'aceita';
-        item.dueLabel = 'Aceita';
-        thread.messages.push({
-          role: 'assistant',
-          text: `Certo, você aceitou esta sugestão: "${item.title}". Se quiser, me diga qual é o próximo passo que você vai tomar agora.`
-        });
-        showToast('Sugestão aceita.');
-      } else if (decision === 'adiada') {
-        item.status = 'adiada';
-        item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada';
-        thread.messages.push({
-          role: 'assistant',
-          text: `Combinado, adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Ela fica salva em Sugestões para quando você quiser retomar.`
-        });
-        showToast(`Sugestão adiada (${item.dueLabel.toLowerCase()}).`);
-      } else if (decision === 'descartada') {
-        item.status = 'descartada';
-        item.dueLabel = 'Descartada';
-        thread.messages.push({
-          role: 'assistant',
-          text: `Entendido, descartei "${item.title}". Quer me contar outro detalhe ou ajustar o foco dessa situação?`
-        });
-        showToast('Sugestão descartada.');
-      } else {
-        item.status = 'pendente';
-        item.dueLabel = 'Aguardando decisão';
-        showToast('Status reaberto.');
+      if (nature === 'greeting_only') {
+        return {
+          kind: 'question',
+          text: 'Oi. O que está acontecendo ou o que você quer olhar agora?'
+        };
       }
 
-      saveState();
-      render();
+      const titleSource = (allNotes[0] || latestText).trim();
+      const shortTitle = titleSource.length > 68 ? titleSource.slice(0, 65).trim() + '...' : titleSource;
+      thread.title = shortTitle;
+
+      if (nature === 'active_problem') {
+        const isWaterLeak = /\b(vazamento|vazando|vaza|gotejando|molhando|infiltracao|alagando|caixa d'agua|caixa d agua|boia|registro)\b/.test(allLower);
+        const hasDetails = isWaterLeak
+          ? /\b(tampa|boia|registro|cano|conexao|fundo|lateral|rachadura|furo|laje|parede|chao|umidade|balde|fechar|fechei|desliguei)\b/.test(allLower)
+          : /\b(onde|quando|como|causa|risco|parou|afetando|medida|provisor|resolv)\b/.test(allLower);
+
+        if (!hasDetails) {
+          const qKey = isWaterLeak ? 'leak_point_impact' : 'problem_details';
+          const qText = isWaterLeak
+            ? 'Onde está o vazamento e o que ele está molhando ou afetando agora?'
+            : 'Onde isso está acontecendo e qual impacto imediato você já percebeu?';
+          const asked = askOnce(thread, qKey, qText);
+          if (asked) return asked;
+        }
+
+        const discovery = isWaterLeak
+          ? 'Problema em andamento com risco de desperdício de água, infiltração e dano ao que estiver exposto.'
+          : 'Problema já em andamento que pode se agravar se não houver contenção inicial.';
+
+        const anticipation = isWaterLeak
+          ? 'Contenha a saída de água agora e proteja o que estiver perto da umidade antes de fazer o reparo definitivo.'
+          : 'Isolar o ponto afetado e separar o necessário para o conserto reduz o risco de o dano crescer.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Problema atual');
+      }
+
+      if (nature === 'intention_project') {
+        const hasFirstStep = /\b(primeiro|comecar|iniciar|passo|foco|prioridade|hoje|semana|tempo|hora|horas|clt|venda|producao|cadastro|orcamento)\b/.test(allLower);
+
+        if (!hasDetailsOrFirstStep(allLower, hasFirstStep)) {
+          const asked = askOnce(
+            thread,
+            'project_first_step',
+            'Qual atividade desse projeto você pretende retomar ou executar primeiro?'
+          );
+          if (asked) return asked;
+        }
+
+        const hasTimeConstraint = /\b(clt|trabalho|emprego|tempo|hora|horas|noite|folga|fim de semana|pouco)\b/.test(allLower);
+        const discovery = hasTimeConstraint
+          ? 'Retomada gradual em paralelo a outra rotina exige escolher um recorte pequeno compatível com o tempo disponível.'
+          : 'Projeto em fase de retomada ou estruturação depende de definir um primeiro passo concreto.';
+
+        const anticipation = hasTimeConstraint
+          ? 'Defina uma única frente inicial e reserve blocos curtos de tempo para avançar sem sobrecarregar sua rotina.'
+          : 'Escolha a primeira entrega ou etapa de validação e deixe as demais para depois.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Intenção / projeto');
+      }
+
+      if (nature === 'commitment_responsibility') {
+        const isReadyItem = /\b(pronto|pronta|finalizado|concluido|acabado|feito)\b/.test(allLower);
+        const hasTimingOrRoute = /\b(hoje|amanha|semana|dia \d+|\d+\/\d+|caminho|passar|passo|rota|junto|mesmo trajeto|horario)\b/.test(allLower);
+
+        if (!hasTimingOrRoute) {
+          const asked = askOnce(
+            thread,
+            'commitment_timing_route',
+            isReadyItem
+              ? 'Quando você precisa fazer essa entrega e há algum outro trajeto no mesmo caminho?'
+              : 'Qual é o prazo ou momento previsto para cumprir esse compromisso?'
+          );
+          if (asked) return asked;
+        }
+
+        const discovery = isReadyItem
+          ? 'Item concluído com etapa de entrega pendente; o risco principal é esquecer de levar ou fazer deslocamento avulso.'
+          : 'Compromisso pendente com dependência de data, local ou preparação prévia.';
+
+        const anticipation = isReadyItem
+          ? 'Deixe o item separado onde não seja esquecido e avalie se dá para encaixar a entrega em um trajeto já previsto.'
+          : 'Separe o que precisa estar pronto antes da data para evitar correria de última hora.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Compromisso');
+      }
+
+      if (nature === 'future_situation') {
+        const hasPrepInfo = /\b(levar|preparar|conferir|checar|agua|energia|luz|internet|chave|ferramenta|material|data|quando|amanha|semana)\b/.test(allLower);
+
+        if (!hasPrepInfo) {
+          const asked = askOnce(
+            thread,
+            'future_what_matters',
+            'O que nessa situação futura precisa ser conferido ou preparado antes?'
+          );
+          if (asked) return asked;
+        }
+
+        const discovery = 'Situação futura com pontos que podem exigir preparo antecipado conforme data, local ou necessidade.';
+        const anticipation = 'Levante o que depende de conferência prévia e deixe separado com antecedência para não faltar na hora.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Situação futura');
+      }
+
+      if (nature === 'doubt_concern') {
+        const hasSpecificPoint = /\b(porque|por que|como|quanto|custo|prazo|risco|opcao|opcoes|escolher|decidir)\b/.test(allLower) && allNotes.join(' ').split(/\s+/).length >= 5;
+
+        if (!hasSpecificPoint) {
+          const asked = askOnce(
+            thread,
+            'doubt_specific_point',
+            'Qual ponto específico está gerando dúvida ou preocupação agora?'
+          );
+          if (asked) return asked;
+        }
+
+        const discovery = 'Há uma dúvida ou preocupação que pede critério objetivo antes de tomar decisão.';
+        const anticipation = 'Liste o que você já sabe de fato e o único dado que falta para decidir com mais segurança.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Dúvida / preocupação');
+      }
+
+      if (nature === 'early_idea') {
+        const hasGoal = /\b(objetivo|para que|quem|cliente|teste|testar|validar|comecar)\b/.test(allLower) && allNotes.join(' ').split(/\s+/).length >= 5;
+
+        if (!hasGoal) {
+          const asked = askOnce(
+            thread,
+            'idea_practical_purpose',
+            'Qual resultado prático você quer testar ou alcançar com essa ideia primeiro?'
+          );
+          if (asked) return asked;
+        }
+
+        const discovery = 'Ideia ainda inicial; avançar por um teste simples evita gastar energia montando tudo de uma vez.';
+        const anticipation = 'Defina um teste pequeno e rápido para validar se a ideia funciona na prática antes de expandir.';
+
+        return buildSuggestionResponse(thread, shortTitle, discovery, anticipation, 'Ideia inicial');
+      }
+
+      // Sem informação suficiente: prioriza perguntar com clareza em vez de forçar antecipação genérica
+      const isNotesOrganization = /\b(anotacao|anotacoes|nota|notas|organizar|bagunca|desorganizado)\b/.test(allLower);
+      if (isNotesOrganization) {
+        const asked = askOnce(
+          thread,
+          'notes_scope',
+          'Essas anotações são sobre algum projeto, trabalho ou assunto pessoal?'
+        );
+        if (asked) return asked;
+      }
+
+      const askedFallback = askOnce(
+        thread,
+        'general_clarify',
+        'O que exatamente está acontecendo ou o que você precisa resolver nisso?'
+      );
+      if (askedFallback) return askedFallback;
+
+      return {
+        kind: 'question',
+        text: 'Qual parte disso você quer tratar primeiro agora?'
+      };
+    }
+
+    function hasDetailsOrFirstStep(allLower, hasFirstStep) {
+      return hasFirstStep || /\b(loja|servico|produto|oficina|venda|atendimento|cliente)\b/.test(allLower);
     }
 
     function handleSend(event) {
       event.preventDefault();
-      hideToast();
-
       const input = document.getElementById('chat-input');
       const text = input.value.trim();
       if (!text) return;
 
-      try {
-        const thread = getActiveThread();
-        thread.messages.push({ role: 'user', text });
-        thread.rawNotes.push(text);
-        thread.turnCount += 1;
+      hideToast();
+      const thread = getActiveThread();
+      thread.turnCount += 1;
+      thread.rawNotes.push(text);
+      thread.messages.push({ role: 'user', text });
 
-        const result = analyzeSituation(thread, text);
+      const result = analyzeSituation(thread, text);
 
-        if (result.kind === 'suggestion' && result.suggestion) {
-          let existingSuggestion = thread.suggestionId
-            ? state.suggestions.find((s) => s.id === thread.suggestionId)
-            : null;
-
-          if (existingSuggestion) {
-            existingSuggestion.title = result.suggestion.title;
-            existingSuggestion.discovery = result.suggestion.discovery;
-            existingSuggestion.action = result.suggestion.action;
-            existingSuggestion.dueLabel = result.suggestion.dueLabel;
-          } else {
-            const newSug = {
-              id: 'sug_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-              threadId: thread.id,
-              ...result.suggestion
-            };
-            thread.suggestionId = newSug.id;
-            state.suggestions.unshift(newSug);
-            existingSuggestion = newSug;
-          }
-
-          thread.messages.push({
-            role: 'assistant',
-            text: result.text,
-            suggestionId: existingSuggestion.id
-          });
+      if (result.kind === 'suggestion' && result.suggestion) {
+        let existing = state.suggestions.find((s) => s.id === thread.suggestionId);
+        if (!existing) {
+          const newId = 'sug_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          existing = {
+            id: newId,
+            threadId: thread.id,
+            title: result.suggestion.title,
+            discovery: result.suggestion.discovery,
+            action: result.suggestion.action,
+            status: 'pendente',
+            dueLabel: result.suggestion.dueLabel,
+            createdAt: Date.now()
+          };
+          state.suggestions.unshift(existing);
+          thread.suggestionId = newId;
         } else {
-          thread.messages.push({
-            role: 'assistant',
-            text: result.text
-          });
+          existing.title = result.suggestion.title;
+          existing.discovery = result.suggestion.discovery;
+          existing.action = result.suggestion.action;
+          existing.dueLabel = result.suggestion.dueLabel;
         }
 
-        input.value = '';
-        saveState();
-        render();
-      } catch {
-        showToast('Não foi possível responder agora. Tente novamente.');
+        thread.messages.push({
+          role: 'assistant',
+          text: result.text,
+          suggestionId: existing.id
+        });
+      } else {
+        thread.messages.push({
+          role: 'assistant',
+          text: result.text
+        });
       }
+
+      input.value = '';
+      saveState();
+      render();
+      scrollChatToBottom();
+    }
+
+    function decideSuggestion(suggestionId, nextStatus, toastMsg) {
+      const sug = state.suggestions.find((s) => s.id === suggestionId);
+      if (!sug) return;
+      sug.status = nextStatus;
+      if (nextStatus === 'adiada') {
+        sug.dueLabel = toastMsg && toastMsg.includes('7') ? 'Adiada (+7 dias)' : 'Adiada';
+      }
+      saveState();
+      render();
+      if (toastMsg) showToast(toastMsg);
     }
 
     function clearSuggestions() {
       state.suggestions = [];
+      state.threads.forEach((t) => {
+        t.suggestionId = null;
+        t.lastSuggestionSignature = null;
+      });
       saveState();
       render();
     }
 
-    function createDecisionButtons(suggestion) {
-      const box = document.createElement('div');
-      box.className = 'flex items-center gap-1.5 flex-wrap pt-1';
+    function scrollChatToBottom() {
+      const box = document.getElementById('chat-messages');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
 
-      const btnAceitar = document.createElement('button');
-      btnAceitar.type = 'button';
-      btnAceitar.textContent = suggestion.status === 'aceita' ? 'Aceita ✓' : 'Aceitar';
-      btnAceitar.className =
-        suggestion.status === 'aceita'
-          ? 'px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-800 text-white'
-          : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-100 text-petroleo-800 hover:bg-petroleo-600 hover:text-white transition-colors';
-      btnAceitar.onclick = () => decideSuggestion(suggestion.id, 'aceita');
-
-      const btnAdiar = document.createElement('button');
-      btnAdiar.type = 'button';
-      btnAdiar.textContent = suggestion.status === 'adiada' ? 'Adiada' : 'Adiar';
-      btnAdiar.className =
-        suggestion.status === 'adiada'
-          ? 'px-2.5 py-1 rounded-xl text-xs font-medium bg-amber-600 text-white'
-          : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 transition-colors';
-      btnAdiar.onclick = () => decideSuggestion(suggestion.id, 'adiada', 0);
-
-      const btnAdiarSemana = document.createElement('button');
-      btnAdiarSemana.type = 'button';
-      btnAdiarSemana.textContent = '+7 dias';
-      btnAdiarSemana.className = 'px-2 py-1 rounded-xl text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200 hover:bg-areia-200 transition-colors';
-      btnAdiarSemana.onclick = () => decideSuggestion(suggestion.id, 'adiada', 7);
-
-      const btnDescartar = document.createElement('button');
-      btnDescartar.type = 'button';
-      btnDescartar.textContent = suggestion.status === 'descartada' ? 'Descartada' : 'Descartar';
-      btnDescartar.className =
-        suggestion.status === 'descartada'
-          ? 'px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-700 text-white'
-          : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-white text-stone-600 border border-areia-300 hover:bg-areia-100 transition-colors';
-      btnDescartar.onclick = () => decideSuggestion(suggestion.id, 'descartada');
-
-      box.appendChild(btnAceitar);
-      box.appendChild(btnAdiar);
-      box.appendChild(btnAdiarSemana);
-      box.appendChild(btnDescartar);
-
-      if (suggestion.status !== 'pendente') {
-        const btnReset = document.createElement('button');
-        btnReset.type = 'button';
-        btnReset.textContent = 'Reabrir';
-        btnReset.className = 'px-2 py-1 rounded-xl text-xs text-stone-500 hover:text-stone-700';
-        btnReset.onclick = () => decideSuggestion(suggestion.id, 'pendente');
-        box.appendChild(btnReset);
-      }
-
-      return box;
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
     }
 
     function render() {
-      const isChat = state.view === 'conversa';
-      document.getElementById('view-conversa').classList.toggle('hidden', !isChat);
-      document.getElementById('view-sugestoes').classList.toggle('hidden', isChat);
+      const isConversa = state.view === 'conversa';
+      document.getElementById('view-conversa').classList.toggle('hidden', !isConversa);
+      document.getElementById('view-sugestoes').classList.toggle('hidden', isConversa);
 
-      const tabChat = document.getElementById('tab-conversa');
-      const tabSug = document.getElementById('tab-sugestoes');
-
-      if (isChat) {
-        tabChat.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all';
-        tabSug.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5';
+      const tabConversa = document.getElementById('tab-conversa');
+      const tabSugestoes = document.getElementById('tab-sugestoes');
+      if (isConversa) {
+        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all';
+        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all flex items-center gap-1.5';
       } else {
-        tabSug.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1.5';
-        tabChat.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
-      }
-
-      ['todas', 'aceita', 'adiada', 'descartada'].forEach((f) => {
-        const mapId =
-          f === 'aceita'
-            ? 'filter-aceitas'
-            : f === 'adiada'
-              ? 'filter-adiadas'
-              : f === 'descartada'
-                ? 'filter-descartadas'
-                : 'filter-todas';
-        const el = document.getElementById(mapId);
-        if (!el) return;
-        el.className =
-          state.filter === f
-            ? 'px-2.5 py-1 rounded-full text-xs font-medium bg-petroleo-800 text-white'
-            : 'px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200';
-      });
-
-      const activeThread = getActiveThread();
-      const hasUserHistory = state.threads.some((t) => Array.isArray(t.rawNotes) && t.rawNotes.length > 0);
-      document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasUserHistory);
-
-      const topicBar = document.getElementById('active-topic-bar');
-      const topicLabel = document.getElementById('active-topic-label');
-      if (activeThread.rawNotes && activeThread.rawNotes.length > 0) {
-        topicLabel.textContent = activeThread.title || activeThread.rawNotes[0];
-        topicBar.classList.remove('hidden');
-      } else {
-        topicBar.classList.add('hidden');
+        tabSugestoes.className = 'px-3 py-1.5 rounded-xl text-xs font-medium bg-white text-petroleo-800 shadow-sm transition-all flex items-center gap-1.5';
+        tabConversa.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
       }
 
       const badge = document.getElementById('badge-count');
-      if (state.suggestions.length > 0) {
-        badge.textContent = String(state.suggestions.length);
+      const activeCount = state.suggestions.filter((s) => s.status !== 'descartada').length;
+      if (activeCount > 0) {
+        badge.textContent = String(activeCount);
         badge.classList.remove('hidden');
       } else {
         badge.classList.add('hidden');
       }
 
-      const chatBox = document.getElementById('chat-messages');
-      chatBox.innerHTML = '';
-      (activeThread.messages || []).forEach((m) => {
-        const wrap = document.createElement('div');
-        wrap.className = m.role === 'user' ? 'flex justify-end' : 'flex justify-start';
+      const thread = getActiveThread();
+      const hasStarted = thread.messages.some((m) => m.role === 'user');
+      document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasStarted);
 
-        const bubble = document.createElement('div');
-        bubble.className =
-          m.role === 'user'
-            ? 'max-w-[82%] rounded-2xl rounded-tr-sm bg-petroleo-800 text-white px-4 py-2.5 text-sm whitespace-pre-line shadow-sm'
-            : 'max-w-[88%] rounded-2xl rounded-tl-sm bg-white border border-areia-200 text-stone-800 px-4 py-3 text-sm whitespace-pre-line leading-relaxed shadow-sm space-y-2';
+      const topicBar = document.getElementById('active-topic-bar');
+      if (hasStarted && thread.title) {
+        topicBar.classList.remove('hidden');
+        document.getElementById('active-topic-label').textContent = thread.title;
+      } else {
+        topicBar.classList.add('hidden');
+      }
 
-        const textNode = document.createElement('div');
-        textNode.textContent = m.text;
-        bubble.appendChild(textNode);
+      renderConversation(thread);
+      renderSuggestions();
+    }
 
-        if (m.role === 'assistant' && m.suggestionId) {
-          const linked = state.suggestions.find((s) => s.id === m.suggestionId);
-          if (linked) {
-            bubble.appendChild(createDecisionButtons(linked));
-          }
+    function renderConversation(thread) {
+      const container = document.getElementById('chat-messages');
+      container.innerHTML = thread.messages.map((m) => {
+        if (m.role === 'user') {
+          return `
+            <div class="flex justify-end">
+              <div class="max-w-[85%] rounded-2xl rounded-br-md bg-petroleo-800 text-white px-3.5 py-2.5 text-sm whitespace-pre-line leading-relaxed">
+                ${escapeHtml(m.text)}
+              </div>
+            </div>
+          `;
         }
 
-        wrap.appendChild(bubble);
-        chatBox.appendChild(wrap);
+        const sug = m.suggestionId ? state.suggestions.find((s) => s.id === m.suggestionId) : null;
+        const statusText = sug ? sug.status : null;
+
+        const actionsHtml = sug
+          ? `
+            <div class="mt-3 pt-2.5 border-t border-areia-200 flex flex-wrap items-center gap-1.5">
+              <button type="button" onclick="decideSuggestion('${sug.id}', 'aceita', 'Sugestão aceita.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${statusText === 'aceita' ? 'bg-petroleo-800 text-white' : 'bg-petroleo-50 text-petroleo-800 hover:bg-petroleo-100'}">
+                Aceitar
+              </button>
+              <button type="button" onclick="decideSuggestion('${sug.id}', 'adiada', 'Sugestão adiada.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${statusText === 'adiada' ? 'bg-amber-600 text-white' : 'bg-amber-50 text-amber-900 hover:bg-amber-100'}">
+                Adiar
+              </button>
+              <button type="button" onclick="decideSuggestion('${sug.id}', 'adiada', 'Adiada por +7 dias.')" class="px-2.5 py-1 rounded-xl text-xs font-medium bg-areia-100 text-stone-700 hover:bg-areia-200">
+                +7 dias
+              </button>
+              <button type="button" onclick="decideSuggestion('${sug.id}', 'descartada', 'Sugestão descartada.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${statusText === 'descartada' ? 'bg-stone-700 text-white' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}">
+                Descartar
+              </button>
+            </div>
+          `
+          : '';
+
+        return `
+          <div class="flex justify-start">
+            <div class="max-w-[88%] rounded-2xl rounded-bl-md bg-white border border-areia-200 text-stone-800 px-3.5 py-2.5 text-sm whitespace-pre-line leading-relaxed shadow-2xs">
+              ${escapeHtml(m.text)}
+              ${actionsHtml}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderSuggestions() {
+      const list = document.getElementById('suggestions-list');
+      const filters = ['todas', 'aceita', 'adiada', 'descartada'];
+      filters.forEach((f) => {
+        const el = document.getElementById('filter-' + (f === 'todas' ? 'todas' : f + 's'));
+        if (!el) return;
+        if (state.filter === f) {
+          el.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-petroleo-800 text-white';
+        } else {
+          el.className = 'px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200';
+        }
       });
-      chatBox.scrollTop = chatBox.scrollHeight;
 
-      const sugList = document.getElementById('suggestions-list');
-      sugList.innerHTML = '';
-      const filtered = state.suggestions.filter((s) => state.filter === 'todas' || s.status === state.filter);
+      const items = state.filter === 'todas'
+        ? state.suggestions
+        : state.suggestions.filter((s) => s.status === state.filter);
 
-      if (filtered.length === 0) {
-        const empty = document.createElement('div');
-        empty.className = 'rounded-2xl border border-areia-200 bg-white p-4 text-xs text-stone-500';
-        empty.textContent =
-          state.suggestions.length === 0
-            ? 'Nenhuma sugestão gerada ainda. Conte uma situação na aba Conversa para identificar oportunidades de antecipação.'
-            : 'Nenhuma sugestão neste filtro.';
-        sugList.appendChild(empty);
-      } else {
-        filtered.forEach((s) => {
-          const card = document.createElement('div');
-          card.className = 'rounded-2xl border border-areia-200 bg-white p-3.5 space-y-2 shadow-sm';
-
-          const top = document.createElement('div');
-          top.className = 'flex items-start justify-between gap-2';
-
-          const title = document.createElement('div');
-          title.className = 'text-xs font-semibold text-petroleo-800';
-          title.textContent = s.title;
-
-          const statusBadge = document.createElement('span');
-          statusBadge.textContent = s.dueLabel || 'Aguardando decisão';
-          statusBadge.className =
-            s.status === 'aceita'
-              ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-petroleo-100 text-petroleo-800'
-              : s.status === 'adiada'
-                ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-900'
-                : s.status === 'descartada'
-                  ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-200 text-stone-700'
-                  : 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-areia-100 text-stone-600';
-
-          top.appendChild(title);
-          top.appendChild(statusBadge);
-
-          const discovery = document.createElement('div');
-          discovery.className = 'text-xs text-stone-600 leading-relaxed';
-          discovery.textContent = `Descoberta: ${s.discovery}`;
-
-          const action = document.createElement('div');
-          action.className = 'text-xs text-stone-800 leading-relaxed';
-          action.textContent = `Antecipação: ${s.action}`;
-
-          const openChatRow = document.createElement('div');
-          openChatRow.className = 'pt-0.5';
-
-          const btnOpenChat = document.createElement('button');
-          btnOpenChat.type = 'button';
-          btnOpenChat.textContent = 'Abrir conversa';
-          btnOpenChat.className =
-            'px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-50 text-petroleo-800 border border-petroleo-100 hover:bg-petroleo-100 transition-colors';
-          btnOpenChat.onclick = () => openSuggestionConversation(s.id);
-          openChatRow.appendChild(btnOpenChat);
-
-          card.appendChild(top);
-          card.appendChild(discovery);
-          card.appendChild(action);
-          card.appendChild(openChatRow);
-          card.appendChild(createDecisionButtons(s));
-          sugList.appendChild(card);
-        });
+      if (!items.length) {
+        list.innerHTML = `
+          <div class="rounded-2xl border border-areia-200 bg-white p-4 text-xs text-stone-500">
+            Nenhuma sugestão neste filtro ainda.
+          </div>
+        `;
+        return;
       }
+
+      const statusLabelMap = {
+        pendente: 'Pendente',
+        aceita: 'Aceita',
+        adiada: 'Adiada',
+        descartada: 'Descartada'
+      };
+
+      list.innerHTML = items.map((s) => `
+        <article class="rounded-2xl border border-areia-200 bg-white p-3.5 space-y-2">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <h3 class="text-sm font-semibold text-petroleo-800 break-words">${escapeHtml(s.title)}</h3>
+              <p class="text-[11px] text-stone-500">${escapeHtml(s.dueLabel || 'Situação')}</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-areia-100 text-stone-700 shrink-0">
+              ${escapeHtml(statusLabelMap[s.status] || 'Pendente')}
+            </span>
+          </div>
+
+          <p class="text-xs text-stone-700 leading-relaxed"><span class="font-semibold text-stone-800">Descoberta:</span> ${escapeHtml(s.discovery)}</p>
+          <p class="text-xs text-stone-700 leading-relaxed"><span class="font-semibold text-stone-800">Antecipação:</span> ${escapeHtml(s.action)}</p>
+
+          <div class="pt-1 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onclick="openSuggestionConversation('${s.id}')"
+              class="px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-50 text-petroleo-800 hover:bg-petroleo-100"
+            >
+              Abrir conversa
+            </button>
+          </div>
+
+          <div class="pt-1.5 border-t border-areia-100 flex flex-wrap items-center gap-1.5">
+            <button type="button" onclick="decideSuggestion('${s.id}', 'aceita', 'Sugestão aceita.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${s.status === 'aceita' ? 'bg-petroleo-800 text-white' : 'bg-areia-100 text-stone-700 hover:bg-areia-200'}">
+              Aceitar
+            </button>
+            <button type="button" onclick="decideSuggestion('${s.id}', 'adiada', 'Sugestão adiada.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${s.status === 'adiada' ? 'bg-amber-600 text-white' : 'bg-areia-100 text-stone-700 hover:bg-areia-200'}">
+              Adiar
+            </button>
+            <button type="button" onclick="decideSuggestion('${s.id}', 'adiada', 'Adiada por +7 dias.')" class="px-2.5 py-1 rounded-xl text-xs font-medium bg-areia-100 text-stone-700 hover:bg-areia-200">
+              +7 dias
+            </button>
+            <button type="button" onclick="decideSuggestion('${s.id}', 'descartada', 'Sugestão descartada.')" class="px-2.5 py-1 rounded-xl text-xs font-medium ${s.status === 'descartada' ? 'bg-stone-700 text-white' : 'bg-areia-100 text-stone-600 hover:bg-areia-200'}">
+              Descartar
+            </button>
+            ${s.status !== 'pendente' ? `
+              <button type="button" onclick="decideSuggestion('${s.id}', 'pendente', 'Sugestão reaberta.')" class="px-2 py-1 text-xs text-stone-500 hover:text-stone-800">
+                Reabrir
+              </button>
+            ` : ''}
+          </div>
+        </article>
+      `).join('');
     }
 
     render();
