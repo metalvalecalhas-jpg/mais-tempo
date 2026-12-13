@@ -109,7 +109,7 @@
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_estado_v2';
+    const STORAGE_KEY = 'mais_tempo_estado_v3';
 
     function getGreeting() {
       const h = new Date().getHours();
@@ -190,65 +190,142 @@
       render();
     }
 
+    function getRecentContext() {
+      return state.messages
+        .filter((m) => m.role === 'user')
+        .slice(-3)
+        .map((m) => m.text.toLowerCase())
+        .join(' ');
+    }
+
     function buildDetailedPlan(userText) {
       const clean = userText.trim();
       const lower = clean.toLowerCase();
+      const recentContext = getRecentContext();
+      const combined = `${recentContext} ${lower}`;
       const suggestionTitle = clean.length > 72 ? clean.slice(0, 69).trim() + '...' : clean;
 
-      if (lower.includes('roça') || lower.includes('ano novo') || lower.includes('viagem') || lower.includes('viajar') || lower.includes('sítio') || lower.includes('fazenda')) {
+      const mentionsStructure =
+        lower.includes('casa') ||
+        lower.includes('água') ||
+        lower.includes('agua') ||
+        lower.includes('caixa') ||
+        lower.includes('energia') ||
+        lower.includes('luz') ||
+        lower.includes('internet') ||
+        lower.includes('conferida') ||
+        lower.includes('conferir') ||
+        lower.includes('checar');
+
+      const mentionsTrip =
+        combined.includes('roça') ||
+        combined.includes('ano novo') ||
+        combined.includes('viagem') ||
+        combined.includes('viajar') ||
+        combined.includes('sítio') ||
+        combined.includes('sitio');
+
+      if (mentionsStructure) {
+        const checks = [];
+        if (lower.includes('água') || lower.includes('agua') || lower.includes('caixa')) {
+          checks.push('Conferir nível e limpeza das caixas d’água e pontos de vazamento ou bomba.');
+        }
+        if (lower.includes('energia') || lower.includes('luz')) {
+          checks.push('Testar a energia elétrica, disjuntores, tomadas e pontos de iluminação.');
+        }
+        if (lower.includes('internet')) {
+          checks.push('Verificar se a internet está conectando bem (mesmo sem mensalidade) e testar o sinal antes de depender dela.');
+        }
+        if (lower.includes('casa') || lower.includes('conferida') || lower.includes('conferir') || lower.includes('checar')) {
+          checks.push('Fazer uma vistoria geral na casa (portas, janelas, telhado/umidade e limpeza básica) antes de ficar de vez.');
+        }
+
+        const step1 = checks[0] || 'Fazer a vistoria geral da casa e conferir o estado de cada ponto principal.';
+        const step2 = checks[1] || 'Checar água nas caixas, energia elétrica e funcionamento da internet.';
+        const step3 = mentionsTrip
+          ? 'Resolver o que precisar de ajuste ou limpeza antes da ida para não perder tempo na chegada.'
+          : 'Anotar o que está ok e o que precisa de reparo ou compra antes de seguir.';
+
         return {
           title: suggestionTitle,
           status: 'pendente',
-          dueLabel: 'Sem data definida',
-          steps: [
-            'Definir quantos dias você vai ficar e quem vai junto (ou se vai sozinho).',
-            'Separar o essencial antes de sair: água, comida/marmita, lanterna, ferramentas básicas e remédios.',
-            'Checar acesso, energia/sinal, o que precisa deixar pronto antes de partir e o horário de saída.'
-          ],
+          dueLabel: mentionsTrip ? 'Preparação da ida' : 'Vistoria prévia',
+          steps: [step1, step2, step3],
           reply:
-            `Para "${clean}", o melhor é não deixar os preparativos da ida para a véspera:\n\n` +
-            `1. Defina quantos dias você vai ficar e quem vai junto (ou se vai sozinho).\n` +
-            `2. Separe o essencial antes de sair: água, comida/marmita, lanterna, ferramentas básicas e remédios.\n` +
-            `3. Checar acesso, energia/sinal, o que precisa deixar pronto antes de partir e o horário de saída.\n\n` +
-            `Quer **Aceitar** este plano para tocar agora ou **Adiar** para ver mais perto da data?`
+            `Faz sentido conferir tudo antes de ir:\n\n` +
+            `1. ${step1}\n` +
+            `2. ${step2}\n` +
+            `3. ${step3}\n\n` +
+            `Quer Aceitar essa conferência como prioridade ou Adiar para fazer mais perto da data?`
         };
       }
 
-      if (lower.includes('prazo') || lower.includes('hoje') || lower.includes('amanhã') || lower.includes('amanha') || lower.includes('semana') || lower.includes('mês') || lower.includes('mes')) {
+      if (mentionsTrip) {
         return {
           title: suggestionTitle,
           status: 'pendente',
-          dueLabel: 'Prazo curto',
+          dueLabel: 'Planejamento de ida',
           steps: [
-            'Separar o que é obrigatório entregar ou resolver antes do prazo do que é apenas desejável.',
-            'Fazer primeiro a etapa que destrava o resto ou que depende de outra pessoa.',
-            'Reservar um bloco curto hoje para concluir o primeiro passo sem adiar.'
+            'Definir quantos dias você vai ficar e confirmar a data de ida e volta.',
+            'Conferir condições do local (água, energia, internet e estrutura) com antecedência.',
+            'Separar o essencial para levar (água, comida/marmita, ferramentas básicas, itens pessoais e remédios).'
           ],
           reply:
-            `Com prazo em jogo em "${clean}", o foco é cortar distração:\n\n` +
-            `1. Separe o que é obrigatório entregar ou resolver antes do prazo do que é apenas desejável.\n` +
-            `2. Faça primeiro a etapa que destrava o resto ou que depende de outra pessoa.\n` +
-            `3. Reserve um bloco curto hoje para concluir o primeiro passo sem adiar.\n\n` +
-            `Você prefere **Aceitar** para fazer agora ou **Adiar** para outro momento?`
+            `Para organizar "${clean}" sem correria:\n\n` +
+            `1. Defina quantos dias você vai ficar e confirme a data de ida e volta.\n` +
+            `2. Confira condições do local (água, energia, internet e estrutura) com antecedência.\n` +
+            `3. Separe o essencial para levar (água, comida/marmita, ferramentas básicas, itens pessoais e remédios).\n\n` +
+            `Quer Aceitar esse plano para ir tocando ou Adiar para ver depois?`
         };
       }
 
-      if (lower.includes('dinheiro') || lower.includes('custo') || lower.includes('preço') || lower.includes('preco') || lower.includes('pagar') || lower.includes('vender') || lower.includes('comprar') || lower.includes('orçamento') || lower.includes('orcamento')) {
+      const isExplicitlyMoney =
+        (lower.includes('dinheiro') ||
+          lower.includes('custo') ||
+          lower.includes('preço') ||
+          lower.includes('preco') ||
+          lower.includes('orçamento') ||
+          lower.includes('orcamento') ||
+          lower.includes('vender') ||
+          lower.includes('comprar') ||
+          lower.includes('cobrar')) &&
+        !mentionsStructure;
+
+      if (isExplicitlyMoney) {
         return {
           title: suggestionTitle,
           status: 'pendente',
-          dueLabel: 'Revisar números',
+          dueLabel: 'Contas e valores',
           steps: [
-            'Levantar o valor exato de entrada, saída e material/frete envolvido.',
-            'Confirmar a margem ou sobra real antes de assumir compromisso ou gastar.',
-            'Definir o limite máximo e o próximo passo concreto hoje.'
+            'Levantar os valores envolvidos e o que já está pago ou previsto.',
+            'Confirmar se sobra margem ou se há algum gasto extra inesperado.',
+            'Definir o próximo passo prático hoje sem comprometer o orçamento.'
           ],
           reply:
-            `Para "${clean}", o ponto principal é clareza nos números antes de decidir:\n\n` +
-            `1. Levante o valor exato de entrada, saída e material/frete envolvido.\n` +
-            `2. Confirme a margem ou sobra real antes de assumir compromisso ou gastar.\n` +
-            `3. Defina o limite máximo e o próximo passo concreto hoje.\n\n` +
-            `Deseja **Aceitar** essa organização agora ou **Adiar** para conferir os valores depois?`
+            `Sobre "${clean}", vale colocar os números no papel antes de fechar:\n\n` +
+            `1. Levante os valores envolvidos e o que já está pago ou previsto.\n` +
+            `2. Confirme se sobra margem ou se há algum gasto extra inesperado.\n` +
+            `3. Defina o próximo passo prático hoje sem comprometer o orçamento.\n\n` +
+            `Quer Aceitar esse encaminhamento agora ou Adiar para conferir depois?`
+        };
+      }
+
+      if (lower.includes('prazo') || lower.includes('hoje') || lower.includes('amanhã') || lower.includes('amanha') || lower.includes('semana')) {
+        return {
+          title: suggestionTitle,
+          status: 'pendente',
+          dueLabel: 'Prazo próximo',
+          steps: [
+            'Separar o que precisa ficar pronto primeiro do que pode esperar.',
+            'Resolver o ponto que depende de você ou que destrava o restante.',
+            'Definir o primeiro passo simples para começar agora.'
+          ],
+          reply:
+            `Para "${clean}" dentro do prazo:\n\n` +
+            `1. Separe o que precisa ficar pronto primeiro do que pode esperar.\n` +
+            `2. Resolva o ponto que depende de você ou que destrava o restante.\n` +
+            `3. Defina o primeiro passo simples para começar agora.\n\n` +
+            `Quer Aceitar para fazer agora ou Adiar para outro momento?`
         };
       }
 
@@ -257,16 +334,16 @@
         status: 'pendente',
         dueLabel: 'Em aberto',
         steps: [
-          'Definir qual resultado prático resolve essa situação sem complicar.',
-          'Separar o que depende de você hoje do que depende de terceiros ou ferramentas.',
-          'Executar um primeiro passo pequeno agora para tirar do papel.'
+          'Deixar claro o que você precisa resolver primeiro nessa situação.',
+          'Separar o que já está pronto do que ainda precisa ser verificado ou feito.',
+          'Escolher um passo pequeno e prático para começar.'
         ],
         reply:
-          `Entendi a situação: "${clean}". Vamos estruturar de forma prática:\n\n` +
-          `1. Defina qual resultado prático resolve essa situação sem complicar.\n` +
-          `2. Separe o que depende de você hoje do que depende de terceiros ou ferramentas.\n` +
-          `3. Execute um primeiro passo pequeno agora para tirar do papel.\n\n` +
-          `Quer **Aceitar** esse plano agora ou **Adiar** para depois?`
+          `Entendi "${clean}". Vamos organizar por partes:\n\n` +
+          `1. Deixe claro o que você precisa resolver primeiro nessa situação.\n` +
+          `2. Separe o que já está pronto do que ainda precisa ser verificado ou feito.\n` +
+          `3. Escolha um passo pequeno e prático para começar.\n\n` +
+          `Quer Aceitar esse passo agora ou Adiar para depois?`
       };
     }
 
@@ -280,7 +357,7 @@
         item.dueLabel = 'Aceita para fazer';
         state.messages.push({
           role: 'assistant',
-          text: `Combinado: aceitei "${item.title}". Qual é o primeiro passo que você quer tirar do papel agora?`
+          text: `Fechado: aceitei "${item.title}". Qual é a primeira coisa que você quer conferir ou fazer agora?`
         });
         showToast('Sugestão aceita.');
       } else if (decision === 'adiada') {
@@ -288,7 +365,7 @@
         item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada para depois';
         state.messages.push({
           role: 'assistant',
-          text: `Sem pressa: adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Quando quiser puxar de novo, ela fica salva na aba Sugestões.`
+          text: `Beleza: adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Quando quiser puxar de novo, ela fica salva em Sugestões.`
         });
         showToast(`Sugestão adiada (${item.dueLabel.toLowerCase()}).`);
       } else {
