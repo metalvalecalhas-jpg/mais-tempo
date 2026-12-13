@@ -73,6 +73,20 @@
     </div>
 
     <section id="view-conversa" class="flex-1 flex flex-col min-h-0">
+      <div id="active-topic-bar" class="hidden mx-4 mt-3 px-3 py-2 rounded-2xl bg-petroleo-50 border border-petroleo-100 flex items-center justify-between gap-2 shrink-0">
+        <div class="text-xs text-petroleo-800 truncate">
+          <span class="font-semibold">Assunto:</span>
+          <span id="active-topic-label"></span>
+        </div>
+        <button
+          type="button"
+          onclick="startNewSituation()"
+          class="text-[11px] font-medium text-petroleo-700 hover:text-petroleo-900 shrink-0"
+        >
+          Novo assunto
+        </button>
+      </div>
+
       <div id="chat-messages" class="flex-1 overflow-y-auto px-4 py-5 space-y-3.5"></div>
 
       <form id="chat-form" onsubmit="handleSend(event)" class="p-3 bg-areia-50 border-t border-areia-200 flex items-end gap-2 shrink-0">
@@ -110,17 +124,7 @@
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_antecipacao_v3';
-
-    const AI_CONFIG = {
-      enabled: false,
-      endpoint: '',
-      systemInstruction:
-        'Você é o Mais Tempo. Identifique a natureza da situação (problema ativo, preparação/deslocamento futuro, ' +
-        'fabricação/execução ou compromisso/pendência) antes de responder. Faça perguntas curtas, uma de cada vez, ' +
-        'apenas quando faltarem informações relevantes àquela natureza. Não invente fatos nem trate problemas ativos ' +
-        'como eventos futuros ou deslocamentos.'
-    };
+    const STORAGE_KEY = 'mais_tempo_antecipacao_v4';
 
     function getWelcomeMessages() {
       return [
@@ -133,46 +137,54 @@
       ];
     }
 
-    function createInitialSituation() {
+    function createThread(id, title) {
       return {
+        id: id || ('thread_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+        title: title || 'Nova situação',
+        messages: [],
         rawNotes: [],
         askedQuestions: [],
         turnCount: 0,
-        nature: null
+        nature: null,
+        suggestionId: null
       };
     }
 
-    const defaultState = {
-      view: 'conversa',
-      filter: 'todas',
-      messages: getWelcomeMessages(),
-      situation: createInitialSituation(),
-      suggestions: []
-    };
+    function createDefaultState() {
+      const initialThread = createThread('thread_inicial', 'Conversa atual');
+      initialThread.messages = getWelcomeMessages();
+      return {
+        view: 'conversa',
+        filter: 'todas',
+        activeThreadId: initialThread.id,
+        threads: [initialThread],
+        suggestions: []
+      };
+    }
 
     let state = loadState();
 
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return structuredClone(defaultState);
+        if (!raw) return createDefaultState();
         const parsed = JSON.parse(raw);
+        const threads = Array.isArray(parsed.threads) && parsed.threads.length
+          ? parsed.threads
+          : createDefaultState().threads;
+        const activeThreadId = threads.some((t) => t.id === parsed.activeThreadId)
+          ? parsed.activeThreadId
+          : threads[0].id;
+
         return {
           view: parsed.view === 'sugestoes' ? 'sugestoes' : 'conversa',
           filter: ['todas', 'aceita', 'adiada', 'descartada'].includes(parsed.filter) ? parsed.filter : 'todas',
-          messages: Array.isArray(parsed.messages) && parsed.messages.length ? parsed.messages : getWelcomeMessages(),
-          situation: parsed.situation && typeof parsed.situation === 'object'
-            ? {
-                rawNotes: Array.isArray(parsed.situation.rawNotes) ? parsed.situation.rawNotes : [],
-                askedQuestions: Array.isArray(parsed.situation.askedQuestions) ? parsed.situation.askedQuestions : [],
-                turnCount: Number(parsed.situation.turnCount) || 0,
-                nature: typeof parsed.situation.nature === 'string' ? parsed.situation.nature : null
-              }
-            : createInitialSituation(),
+          activeThreadId,
+          threads,
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
         };
       } catch {
-        return structuredClone(defaultState);
+        return createDefaultState();
       }
     }
 
@@ -180,6 +192,17 @@
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       } catch {}
+    }
+
+    function getActiveThread() {
+      let thread = state.threads.find((t) => t.id === state.activeThreadId);
+      if (!thread) {
+        thread = createThread('thread_' + Date.now(), 'Nova situação');
+        thread.messages = getWelcomeMessages();
+        state.threads.unshift(thread);
+        state.activeThreadId = thread.id;
+      }
+      return thread;
     }
 
     function showToast(msg) {
@@ -205,14 +228,46 @@
     }
 
     function startNewSituation() {
-      state.messages = getWelcomeMessages();
-      state.situation = createInitialSituation();
+      const newThread = createThread('thread_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), 'Nova situação');
+      newThread.messages = getWelcomeMessages();
+      state.threads.unshift(newThread);
+      state.activeThreadId = newThread.id;
       state.view = 'conversa';
+      hideToast();
       saveState();
       render();
     }
 
-    function detectSituationNature(latestLower, allLower) {
+    function openSuggestionConversation(suggestionId) {
+      const suggestion = state.suggestions.find((s) => s.id === suggestionId);
+      if (!suggestion) return;
+
+      let thread = state.threads.find((t) => t.id === suggestion.threadId);
+      if (!thread) {
+        thread = createThread(suggestion.threadId || ('thread_' + suggestion.id), suggestion.title);
+        thread.messages = [
+          { role: 'user', text: suggestion.title },
+          {
+            role: 'assistant',
+            text:
+              `O que notei: ${suggestion.discovery}\n\n` +
+              `Medida de antecipação: ${suggestion.action}`,
+            suggestionId: suggestion.id
+          }
+        ];
+        thread.rawNotes = [suggestion.title];
+        thread.suggestionId = suggestion.id;
+        state.threads.unshift(thread);
+      }
+
+      state.activeThreadId = thread.id;
+      state.view = 'conversa';
+      hideToast();
+      saveState();
+      render();
+    }
+
+    function detectSituationNature(latestLower, allLower, currentNature) {
       const activeProblemRegex =
         /\b(vazamento|vazando|vaza|estou com problema|problema de|problema com|quebrou|quebrado|queimou|entupiu|entupido|falta de água|falta de agua|sem água|sem agua|sem luz|sem energia|alagando|molhando|gotejando|trincou|rachou|estragou|pane|defeito|urgente)\b/;
 
@@ -226,7 +281,7 @@
       if (fabricationRegex.test(latestLower)) return 'fabrication';
       if (futurePrepRegex.test(latestLower)) return 'future_prep';
 
-      if (state.situation.nature) return state.situation.nature;
+      if (currentNature) return currentNature;
 
       if (activeProblemRegex.test(allLower)) return 'active_problem';
       if (fabricationRegex.test(allLower)) return 'fabrication';
@@ -235,30 +290,30 @@
       return 'general_pending';
     }
 
-    function analyzeSituation(notes, latestText) {
+    function analyzeSituation(thread, latestText) {
       const latestLower = latestText.toLowerCase();
-      const allLower = notes.join(' ').toLowerCase();
-      const nature = detectSituationNature(latestLower, allLower);
-      state.situation.nature = nature;
+      const allLower = thread.rawNotes.join(' ').toLowerCase();
+      const nature = detectSituationNature(latestLower, allLower, thread.nature);
+      thread.nature = nature;
 
-      const shortTitle = latestText.trim().length > 68
-        ? latestText.trim().slice(0, 65).trim() + '...'
-        : latestText.trim();
+      const baseTitle = (thread.rawNotes[0] || latestText).trim();
+      const shortTitle = baseTitle.length > 68 ? baseTitle.slice(0, 65).trim() + '...' : baseTitle;
+      thread.title = shortTitle;
 
       if (nature === 'active_problem') {
         const hasLocationOrImpact = /\b(tampa|boia|bóia|registro|cano|conexão|conexao|fundo|lateral|rachadura|furo|telhado|laje|quintal|casa|roça|roca|em cima|onde|molhando|escorrendo|perdendo|gotejando|infiltração|infiltracao|chão|chao|umidade)\b/.test(allLower);
-        const hasContainment = /\b(balde|fechar|fechei|desliguei|esvaziar|risco|contenção|contencao|provisór|provisor|parar|reduzir)\b/.test(allLower);
+        const hasContainment = /\b(balde|fechar|fechei|desliguei|esvaziar|risco|contenção|contencao|provisór|provisor|parar|reduzir|registro da rua|boia|bóia)\b/.test(allLower);
 
-        if (!hasLocationOrImpact && !state.situation.askedQuestions.includes('problem_location_impact')) {
-          state.situation.askedQuestions.push('problem_location_impact');
+        if (!hasLocationOrImpact && !thread.askedQuestions.includes('problem_location_impact')) {
+          thread.askedQuestions.push('problem_location_impact');
           return {
             kind: 'question',
             text: 'Onde exatamente está o vazamento (na tampa, boia, registro, cano ou corpo da caixa) e o que ele está molhando ou afetando agora?'
           };
         }
 
-        if (!hasContainment && !state.situation.askedQuestions.includes('problem_containment')) {
-          state.situation.askedQuestions.push('problem_containment');
+        if (!hasContainment && !thread.askedQuestions.includes('problem_containment')) {
+          thread.askedQuestions.push('problem_containment');
           return {
             kind: 'question',
             text: 'Já dá para aplicar alguma medida provisória agora para reduzir a perda de água ou o dano (como fechar entrada/registro, desviar água ou esvaziar parte)?'
@@ -280,7 +335,6 @@
             `Medida de antecipação: ${action}\n\n` +
             `Se quiser me contar mais algum detalhe do que você observou, podemos refinar. Como você quer tratar esta sugestão?`,
           suggestion: {
-            id: String(Date.now()),
             title: shortTitle,
             discovery,
             action,
@@ -294,16 +348,16 @@
         const hasMissingSpecs = /\b(falta|faltam|faltando|medida|medidas|não sei|nao sei|dúvida|duvida|conferir|checar|modelo|foto)\b/.test(allLower);
         const hasRoute = /\b(passo|passar|caminho|perto|frente|rua|loja|cliente|ir lá|ir la|de passagem)\b/.test(allLower);
 
-        if (!hasMissingSpecs && !state.situation.askedQuestions.includes('fab_specs')) {
-          state.situation.askedQuestions.push('fab_specs');
+        if (!hasMissingSpecs && !thread.askedQuestions.includes('fab_specs')) {
+          thread.askedQuestions.push('fab_specs');
           return {
             kind: 'question',
             text: 'Você já tem todas as medidas e especificações fechadas, ou ainda falta conferir algum dado ou modelo original?'
           };
         }
 
-        if (hasMissingSpecs && !hasRoute && !state.situation.askedQuestions.includes('fab_route')) {
-          state.situation.askedQuestions.push('fab_route');
+        if (hasMissingSpecs && !hasRoute && !thread.askedQuestions.includes('fab_route')) {
+          thread.askedQuestions.push('fab_route');
           return {
             kind: 'question',
             text: 'Você já tem algum trajeto previsto perto do local ou do cliente onde possa conferir isso sem fazer viagem exclusiva?'
@@ -325,7 +379,6 @@
             `Oportunidade de antecipação: ${action}\n\n` +
             `Quer me dizer mais algum detalhe da fabricação ou escolher uma ação abaixo?`,
           suggestion: {
-            id: String(Date.now()),
             title: shortTitle,
             discovery,
             action,
@@ -339,16 +392,16 @@
         const hasChecks = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|conferir|checar|levar|preparar)\b/.test(allLower);
         const hasRouteOrTiming = /\b(passo|passar|caminho|perto|frente|hoje|amanhã|amanha|semana|dia \d+|\d+\/\d+|ano novo|feriado)\b/.test(allLower);
 
-        if (!hasChecks && !state.situation.askedQuestions.includes('prep_checks')) {
-          state.situation.askedQuestions.push('prep_checks');
+        if (!hasChecks && !thread.askedQuestions.includes('prep_checks')) {
+          thread.askedQuestions.push('prep_checks');
           return {
             kind: 'question',
             text: 'Há algum ponto no local ou no caminho (como água, energia, internet, acesso ou itens para levar) que vale conferir antes?'
           };
         }
 
-        if (!hasRouteOrTiming && !state.situation.askedQuestions.includes('prep_timing')) {
-          state.situation.askedQuestions.push('prep_timing');
+        if (!hasRouteOrTiming && !thread.askedQuestions.includes('prep_timing')) {
+          thread.askedQuestions.push('prep_timing');
           return {
             kind: 'question',
             text: 'Quando você pretende ir ou fazer isso, e você já passa pela região antes?'
@@ -370,7 +423,6 @@
             `Oportunidade de antecipação: ${action}\n\n` +
             `Se quiser acrescentar algum detalhe da ida ou do local, pode mandar. O que você decide para esta sugestão?`,
           suggestion: {
-            id: String(Date.now()),
             title: shortTitle,
             discovery,
             action,
@@ -382,8 +434,8 @@
 
       const hasDependencyOrGap = /\b(falta|faltam|depende|esperando|dúvida|duvida|preciso|ver|confirmar|resolver)\b/.test(allLower);
 
-      if (!hasDependencyOrGap && !state.situation.askedQuestions.includes('general_gap')) {
-        state.situation.askedQuestions.push('general_gap');
+      if (!hasDependencyOrGap && !thread.askedQuestions.includes('general_gap')) {
+        thread.askedQuestions.push('general_gap');
         return {
           kind: 'question',
           text: 'O que nessa situação ainda está sem definição ou precisa de conferência antes de seguir?'
@@ -400,7 +452,6 @@
           `Oportunidade de antecipação: ${action}\n\n` +
           `Se quiser detalhar mais um ponto, estou aqui. Como você quer encaminhar esta sugestão?`,
         suggestion: {
-          id: String(Date.now()),
           title: shortTitle,
           discovery,
           action,
@@ -415,10 +466,12 @@
       if (idx === -1) return;
 
       const item = state.suggestions[idx];
+      const thread = state.threads.find((t) => t.id === item.threadId) || getActiveThread();
+
       if (decision === 'aceita') {
         item.status = 'aceita';
         item.dueLabel = 'Aceita';
-        state.messages.push({
+        thread.messages.push({
           role: 'assistant',
           text: `Certo, você aceitou esta sugestão: "${item.title}". Se quiser, me diga qual é o próximo passo que você vai tomar agora.`
         });
@@ -426,7 +479,7 @@
       } else if (decision === 'adiada') {
         item.status = 'adiada';
         item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada';
-        state.messages.push({
+        thread.messages.push({
           role: 'assistant',
           text: `Combinado, adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Ela fica salva em Sugestões para quando você quiser retomar.`
         });
@@ -434,7 +487,7 @@
       } else if (decision === 'descartada') {
         item.status = 'descartada';
         item.dueLabel = 'Descartada';
-        state.messages.push({
+        thread.messages.push({
           role: 'assistant',
           text: `Entendido, descartei "${item.title}". Quer me contar outro detalhe ou ajustar o foco dessa situação?`
         });
@@ -458,21 +511,41 @@
       if (!text) return;
 
       try {
-        state.messages.push({ role: 'user', text });
-        state.situation.rawNotes.push(text);
-        state.situation.turnCount += 1;
+        const thread = getActiveThread();
+        thread.messages.push({ role: 'user', text });
+        thread.rawNotes.push(text);
+        thread.turnCount += 1;
 
-        const result = analyzeSituation(state.situation.rawNotes, text);
+        const result = analyzeSituation(thread, text);
 
         if (result.kind === 'suggestion' && result.suggestion) {
-          state.suggestions.unshift(result.suggestion);
-          state.messages.push({
+          let existingSuggestion = thread.suggestionId
+            ? state.suggestions.find((s) => s.id === thread.suggestionId)
+            : null;
+
+          if (existingSuggestion) {
+            existingSuggestion.title = result.suggestion.title;
+            existingSuggestion.discovery = result.suggestion.discovery;
+            existingSuggestion.action = result.suggestion.action;
+            existingSuggestion.dueLabel = result.suggestion.dueLabel;
+          } else {
+            const newSug = {
+              id: 'sug_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              threadId: thread.id,
+              ...result.suggestion
+            };
+            thread.suggestionId = newSug.id;
+            state.suggestions.unshift(newSug);
+            existingSuggestion = newSug;
+          }
+
+          thread.messages.push({
             role: 'assistant',
             text: result.text,
-            suggestionId: result.suggestion.id
+            suggestionId: existingSuggestion.id
           });
         } else {
-          state.messages.push({
+          thread.messages.push({
             role: 'assistant',
             text: result.text
           });
@@ -579,8 +652,18 @@
             : 'px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200';
       });
 
-      const hasUserHistory = state.messages.some((m) => m.role === 'user');
+      const activeThread = getActiveThread();
+      const hasUserHistory = state.threads.some((t) => Array.isArray(t.rawNotes) && t.rawNotes.length > 0);
       document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasUserHistory);
+
+      const topicBar = document.getElementById('active-topic-bar');
+      const topicLabel = document.getElementById('active-topic-label');
+      if (activeThread.rawNotes && activeThread.rawNotes.length > 0) {
+        topicLabel.textContent = activeThread.title || activeThread.rawNotes[0];
+        topicBar.classList.remove('hidden');
+      } else {
+        topicBar.classList.add('hidden');
+      }
 
       const badge = document.getElementById('badge-count');
       if (state.suggestions.length > 0) {
@@ -592,7 +675,7 @@
 
       const chatBox = document.getElementById('chat-messages');
       chatBox.innerHTML = '';
-      state.messages.forEach((m) => {
+      (activeThread.messages || []).forEach((m) => {
         const wrap = document.createElement('div');
         wrap.className = m.role === 'user' ? 'flex justify-end' : 'flex justify-start';
 
@@ -664,9 +747,21 @@
           action.className = 'text-xs text-stone-800 leading-relaxed';
           action.textContent = `Antecipação: ${s.action}`;
 
+          const openChatRow = document.createElement('div');
+          openChatRow.className = 'pt-0.5';
+
+          const btnOpenChat = document.createElement('button');
+          btnOpenChat.type = 'button';
+          btnOpenChat.textContent = 'Abrir conversa';
+          btnOpenChat.className =
+            'px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-50 text-petroleo-800 border border-petroleo-100 hover:bg-petroleo-100 transition-colors';
+          btnOpenChat.onclick = () => openSuggestionConversation(s.id);
+          openChatRow.appendChild(btnOpenChat);
+
           card.appendChild(top);
           card.appendChild(discovery);
           card.appendChild(action);
+          card.appendChild(openChatRow);
           card.appendChild(createDecisionButtons(s));
           sugList.appendChild(card);
         });
