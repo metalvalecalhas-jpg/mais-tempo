@@ -132,7 +132,7 @@
       'Seu objetivo é compreender o significado e a natureza real do que o usuário relata antes de oferecer qualquer sugestão ou antecipação.',
       'Regras fundamentais:',
       '1. Priorize investigar a situação antes de sugerir. Não trate uma palavra isolada como prova de entendimento completo.',
-      '2. Se faltar informação importante ou houver ambiguidade, retorne kind="question" com NO MÁXIMO UMA pergunta curta, natural e específica ao que o usuário disse (nunca perguntas genéricas de gaveta).',
+      '2. Se faltar informação importante ou houver ambiguidade, retorne kind="question" com NO MÁXIMO UMA pergunta curta, natural e específica ao que o usuário disse (nunca repita a mesma pergunta em turnos consecutivos).',
       '3. NÃO gere descoberta ou antecipação em toda mensagem. Só retorne kind="suggestion" quando realmente tiver compreendido a situação e identificado uma antecipação útil e fundamentada nos fatos relatados.',
       '4. Diferencie fatos informados de hipóteses ou consequências plausíveis. Nunca invente dados sobre a vida do usuário nem presuma deslocamentos, atrasos ou retrabalho sem base.',
       '5. Quando o usuário acrescentar novas informações na mesma conversa, reavalie o quadro inteiro com os novos dados e não repita sugestões anteriores de forma mecânica.',
@@ -295,6 +295,20 @@
       return '';
     }
 
+    function buildContextualFallbackQuestion(thread, latestText) {
+      const prevAssistantQuestions = thread.messages
+        .filter((m) => m.role === 'assistant' && m.text && !m.text.startsWith('Mais Tempo — descobrir hoje'))
+        .map((m) => m.text.trim());
+
+      const candidates = [
+        `Sobre "${latestText.slice(0, 50)}", qual ponto está travando mais o seu dia agora?`,
+        'Qual é o prazo mais próximo ou a consequência principal se isso ficar parado esta semana?',
+        'O que você já tem definido e o que ainda depende de decisão ou informação externa?'
+      ];
+
+      return candidates.find((q) => !prevAssistantQuestions.includes(q)) || candidates[1];
+    }
+
     async function analyzeWithGemini(thread, latestText) {
       const apiKey = ensureApiKey();
       if (!apiKey) {
@@ -369,6 +383,10 @@
 
       const data = await response.json();
       const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!rawJson) {
+        throw new Error('Resposta vazia do modelo');
+      }
+
       const parsed = JSON.parse(rawJson);
 
       if (parsed.kind === 'suggestion' && parsed.discovery && parsed.action) {
@@ -389,7 +407,7 @@
       return {
         kind: 'question',
         topicTitle: parsed.topicTitle || thread.title,
-        text: parsed.questionText || 'O que é mais importante esclarecer sobre isso agora?'
+        text: (parsed.questionText && parsed.questionText.trim()) || buildContextualFallbackQuestion(thread, latestText)
       };
     }
 
