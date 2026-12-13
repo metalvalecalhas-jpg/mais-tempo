@@ -32,21 +32,21 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-start sm:justify-center p-0 sm:p-4 font-sans antialiased">
-  <main class="w-full max-w-lg min-h-screen sm:min-h-[82vh] sm:max-h-[88vh] bg-areia-50 sm:rounded-3xl sm:shadow-xl sm:border sm:border-areia-200 flex flex-col overflow-hidden">
+  <main class="w-full max-w-lg min-h-screen sm:min-h-[84vh] sm:max-h-[90vh] bg-areia-50 sm:rounded-3xl sm:shadow-xl sm:border sm:border-areia-200 flex flex-col overflow-hidden">
     <header class="px-4 py-3.5 bg-areia-50 border-b border-areia-200 flex items-center justify-between gap-2 shrink-0">
-      <div class="flex items-center gap-2">
-        <span class="font-semibold tracking-tight text-petroleo-800 text-base">Mais Tempo</span>
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="font-semibold tracking-tight text-petroleo-800 text-base shrink-0">Mais Tempo</span>
         <button
           id="btn-nova-situacao"
           type="button"
           onclick="startNewSituation()"
-          class="hidden text-xs font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-100 px-2.5 py-1 rounded-full transition-colors"
+          class="hidden text-xs font-medium text-petroleo-700 hover:text-petroleo-800 bg-petroleo-100 px-2.5 py-1 rounded-full transition-colors shrink-0"
         >
           + Nova situação
         </button>
       </div>
 
-      <nav aria-label="Navegação" class="flex items-center bg-areia-100 p-1 rounded-2xl border border-areia-200">
+      <nav aria-label="Navegação" class="flex items-center bg-areia-100 p-1 rounded-2xl border border-areia-200 shrink-0">
         <button
           id="tab-conversa"
           type="button"
@@ -79,7 +79,7 @@
         <textarea
           id="chat-input"
           rows="2"
-          placeholder="Conte uma situação que vai acontecer..."
+          placeholder="Conte uma situação que vai acontecer nos próximos dias..."
           class="flex-1 resize-none rounded-2xl border border-areia-300 bg-white px-3.5 py-2.5 text-sm text-stone-800 placeholder:text-stone-400 focus:outline-none focus:border-petroleo-600"
         ></textarea>
         <button
@@ -94,7 +94,7 @@
 
     <section id="view-sugestoes" class="hidden flex-1 overflow-y-auto px-4 py-5 space-y-3">
       <div class="flex items-center justify-between gap-2">
-        <h2 class="text-sm font-semibold text-petroleo-800">Sugestões salvas</h2>
+        <h2 class="text-sm font-semibold text-petroleo-800">Sugestões e antecipações</h2>
         <button type="button" onclick="clearSuggestions()" class="text-xs text-stone-500 hover:text-stone-700">Limpar tudo</button>
       </div>
 
@@ -102,6 +102,7 @@
         <button id="filter-todas" type="button" onclick="setFilter('todas')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-petroleo-800 text-white">Todas</button>
         <button id="filter-aceitas" type="button" onclick="setFilter('aceita')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Aceitas</button>
         <button id="filter-adiadas" type="button" onclick="setFilter('adiada')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Adiadas</button>
+        <button id="filter-descartadas" type="button" onclick="setFilter('descartada')" class="px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200">Descartadas</button>
       </div>
 
       <div id="suggestions-list" class="space-y-2.5"></div>
@@ -109,25 +110,33 @@
   </main>
 
   <script>
-    const STORAGE_KEY = 'mais_tempo_estado_v3';
+    const STORAGE_KEY = 'mais_tempo_antecipacao_v1';
 
-    function getGreeting() {
-      const h = new Date().getHours();
-      if (h < 12) return 'Bom dia';
-      if (h < 18) return 'Boa tarde';
-      return 'Boa noite';
+    function getWelcomeMessages() {
+      return [
+        {
+          role: 'assistant',
+          text:
+            'Mais Tempo — descobrir hoje o que pode melhorar sua vida amanhã.\n\n' +
+            'Me conte com suas palavras uma situação que está chegando ou que você precisa resolver. Não precisa organizar tudo antes: eu observo o que pode faltar, evitar retrabalho ou poupar deslocamento, e faço uma pergunta curta de cada vez quando precisar.'
+        }
+      ];
+    }
+
+    function createInitialSituation() {
+      return {
+        rawNotes: [],
+        askedQuestions: [],
+        turnCount: 0,
+        suggestionCreated: false
+      };
     }
 
     const defaultState = {
       view: 'conversa',
       filter: 'todas',
-      messages: [
-        { role: 'user', text: getGreeting() },
-        {
-          role: 'assistant',
-          text: 'Oi. Qual situação está chegando ou te preocupando agora? Me conta o que vai acontecer, o prazo e o que você já tem pronto.'
-        }
-      ],
+      messages: getWelcomeMessages(),
+      situation: createInitialSituation(),
       suggestions: []
     };
 
@@ -140,8 +149,16 @@
         const parsed = JSON.parse(raw);
         return {
           view: parsed.view === 'sugestoes' ? 'sugestoes' : 'conversa',
-          filter: ['todas', 'aceita', 'adiada'].includes(parsed.filter) ? parsed.filter : 'todas',
-          messages: Array.isArray(parsed.messages) && parsed.messages.length ? parsed.messages : structuredClone(defaultState.messages),
+          filter: ['todas', 'aceita', 'adiada', 'descartada'].includes(parsed.filter) ? parsed.filter : 'todas',
+          messages: Array.isArray(parsed.messages) && parsed.messages.length ? parsed.messages : getWelcomeMessages(),
+          situation: parsed.situation && typeof parsed.situation === 'object'
+            ? {
+                rawNotes: Array.isArray(parsed.situation.rawNotes) ? parsed.situation.rawNotes : [],
+                askedQuestions: Array.isArray(parsed.situation.askedQuestions) ? parsed.situation.askedQuestions : [],
+                turnCount: Number(parsed.situation.turnCount) || 0,
+                suggestionCreated: Boolean(parsed.situation.suggestionCreated)
+              }
+            : createInitialSituation(),
           suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
         };
       } catch {
@@ -178,172 +195,117 @@
     }
 
     function startNewSituation() {
-      state.messages = [
-        { role: 'user', text: getGreeting() },
-        {
-          role: 'assistant',
-          text: 'Certo, vamos começar do zero. Que situação nova você quer organizar ou resolver agora?'
-        }
-      ];
+      state.messages = getWelcomeMessages();
+      state.situation = createInitialSituation();
       state.view = 'conversa';
       saveState();
       render();
     }
 
-    function getRecentContext() {
-      return state.messages
-        .filter((m) => m.role === 'user')
-        .slice(-3)
-        .map((m) => m.text.toLowerCase())
-        .join(' ');
-    }
+    function analyzeSituation(allText, latestText) {
+      const text = allText.toLowerCase();
+      const latest = latestText.toLowerCase();
 
-    function buildDetailedPlan(userText) {
-      const clean = userText.trim();
-      const lower = clean.toLowerCase();
-      const recentContext = getRecentContext();
-      const combined = `${recentContext} ${lower}`;
-      const suggestionTitle = clean.length > 72 ? clean.slice(0, 69).trim() + '...' : clean;
+      const hasFabrication = /\b(fabricar|fazer|produzir|montar|cortar|soldar|medida|medidas|peça|peca|suporte|portão|portao|calha|estrutura|cliente|modelo|encomenda)\b/.test(text);
+      const hasTripOrPlace = /\b(roça|roca|sítio|sitio|fazenda|viagem|viajar|ano novo|feriado|ir até|passar em|casa|lote|terreno)\b/.test(text);
+      const hasRoutineOrDeadline = /\b(prazo|entrega|hoje|amanhã|amanha|semana|prova|trabalho|reunião|reuniao|consulta|pagamento|conta)\b/.test(text);
 
-      const mentionsStructure =
-        lower.includes('casa') ||
-        lower.includes('água') ||
-        lower.includes('agua') ||
-        lower.includes('caixa') ||
-        lower.includes('energia') ||
-        lower.includes('luz') ||
-        lower.includes('internet') ||
-        lower.includes('conferida') ||
-        lower.includes('conferir') ||
-        lower.includes('checar');
+      const mentionsMissingInfo = /\b(falta|faltam|faltando|não sei|nao sei|ainda não|ainda nao|dúvida|duvida|conferir|checar|medir|ver se)\b/.test(text);
+      const mentionsRouteOrPassBy = /\b(passo|passar|caminho|perto|frente|rua|cidade|ir lá|ir la|de passagem)\b/.test(text);
+      const mentionsDependency = /\b(depende|esperando|cliente|dono|irmão|irmao|mãe|mae|equipe|alguém|alguem|loja|fornecedor|entrega)\b/.test(text);
+      const mentionsUtilityCheck = /\b(água|agua|caixa|energia|luz|internet|sinal|chave|ferramenta|material|documento)\b/.test(text);
+      const mentionsWhen = /\b(hoje|amanhã|amanha|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|semana|dia \d+|\d+\/\d+|ano novo|natal|mês|mes)\b/.test(text);
 
-      const mentionsTrip =
-        combined.includes('roça') ||
-        combined.includes('ano novo') ||
-        combined.includes('viagem') ||
-        combined.includes('viajar') ||
-        combined.includes('sítio') ||
-        combined.includes('sitio');
-
-      if (mentionsStructure) {
-        const checks = [];
-        if (lower.includes('água') || lower.includes('agua') || lower.includes('caixa')) {
-          checks.push('Conferir nível e limpeza das caixas d’água e pontos de vazamento ou bomba.');
+      // Perguntas curtas, uma de cada vez, apenas quando ainda faltam dados claros
+      if (!state.situation.askedQuestions.includes('missing_or_check') && !mentionsMissingInfo && (hasFabrication || hasTripOrPlace || hasRoutineOrDeadline)) {
+        state.situation.askedQuestions.push('missing_or_check');
+        if (hasFabrication) {
+          return {
+            kind: 'question',
+            text: 'Você já tem todas as medidas e detalhes fechados, ou ainda falta conferir alguma medida ou peça original?'
+          };
         }
-        if (lower.includes('energia') || lower.includes('luz')) {
-          checks.push('Testar a energia elétrica, disjuntores, tomadas e pontos de iluminação.');
+        if (hasTripOrPlace) {
+          return {
+            kind: 'question',
+            text: 'Há algo lá no local ou no caminho (como água, energia, internet, chave ou material) que você precisa conferir antes?'
+          };
         }
-        if (lower.includes('internet')) {
-          checks.push('Verificar se a internet está conectando bem (mesmo sem mensalidade) e testar o sinal antes de depender dela.');
-        }
-        if (lower.includes('casa') || lower.includes('conferida') || lower.includes('conferir') || lower.includes('checar')) {
-          checks.push('Fazer uma vistoria geral na casa (portas, janelas, telhado/umidade e limpeza básica) antes de ficar de vez.');
-        }
-
-        const step1 = checks[0] || 'Fazer a vistoria geral da casa e conferir o estado de cada ponto principal.';
-        const step2 = checks[1] || 'Checar água nas caixas, energia elétrica e funcionamento da internet.';
-        const step3 = mentionsTrip
-          ? 'Resolver o que precisar de ajuste ou limpeza antes da ida para não perder tempo na chegada.'
-          : 'Anotar o que está ok e o que precisa de reparo ou compra antes de seguir.';
-
         return {
-          title: suggestionTitle,
-          status: 'pendente',
-          dueLabel: mentionsTrip ? 'Preparação da ida' : 'Vistoria prévia',
-          steps: [step1, step2, step3],
-          reply:
-            `Faz sentido conferir tudo antes de ir:\n\n` +
-            `1. ${step1}\n` +
-            `2. ${step2}\n` +
-            `3. ${step3}\n\n` +
-            `Quer Aceitar essa conferência como prioridade ou Adiar para fazer mais perto da data?`
+          kind: 'question',
+          text: 'Existe algum dado, confirmação de outra pessoa ou material que ainda está pendente nisso?'
         };
       }
 
-      if (mentionsTrip) {
+      if (!state.situation.askedQuestions.includes('route_or_timing') && !mentionsRouteOrPassBy && !mentionsWhen && state.situation.turnCount >= 1) {
+        state.situation.askedQuestions.push('route_or_timing');
         return {
-          title: suggestionTitle,
-          status: 'pendente',
-          dueLabel: 'Planejamento de ida',
-          steps: [
-            'Definir quantos dias você vai ficar e confirmar a data de ida e volta.',
-            'Conferir condições do local (água, energia, internet e estrutura) com antecedência.',
-            'Separar o essencial para levar (água, comida/marmita, ferramentas básicas, itens pessoais e remédios).'
-          ],
-          reply:
-            `Para organizar "${clean}" sem correria:\n\n` +
-            `1. Defina quantos dias você vai ficar e confirme a data de ida e volta.\n` +
-            `2. Confira condições do local (água, energia, internet e estrutura) com antecedência.\n` +
-            `3. Separe o essencial para levar (água, comida/marmita, ferramentas básicas, itens pessoais e remédios).\n\n` +
-            `Quer Aceitar esse plano para ir tocando ou Adiar para ver depois?`
+          kind: 'question',
+          text: 'Quando isso vai acontecer, e você já passa perto ou tem outro deslocamento previsto na mesma região?'
         };
       }
 
-      const isExplicitlyMoney =
-        (lower.includes('dinheiro') ||
-          lower.includes('custo') ||
-          lower.includes('preço') ||
-          lower.includes('preco') ||
-          lower.includes('orçamento') ||
-          lower.includes('orcamento') ||
-          lower.includes('vender') ||
-          lower.includes('comprar') ||
-          lower.includes('cobrar')) &&
-        !mentionsStructure;
+      // Quando já há elementos suficientes, entrega descoberta + sugestão prática sem inventar fatos
+      const discoveries = [];
+      const actions = [];
 
-      if (isExplicitlyMoney) {
-        return {
-          title: suggestionTitle,
-          status: 'pendente',
-          dueLabel: 'Contas e valores',
-          steps: [
-            'Levantar os valores envolvidos e o que já está pago ou previsto.',
-            'Confirmar se sobra margem ou se há algum gasto extra inesperado.',
-            'Definir o próximo passo prático hoje sem comprometer o orçamento.'
-          ],
-          reply:
-            `Sobre "${clean}", vale colocar os números no papel antes de fechar:\n\n` +
-            `1. Levante os valores envolvidos e o que já está pago ou previsto.\n` +
-            `2. Confirme se sobra margem ou se há algum gasto extra inesperado.\n` +
-            `3. Defina o próximo passo prático hoje sem comprometer o orçamento.\n\n` +
-            `Quer Aceitar esse encaminhamento agora ou Adiar para conferir depois?`
-        };
+      if (hasFabrication && mentionsMissingInfo) {
+        discoveries.push('Há informação incompleta antes da execução, o que costuma gerar retrabalho ou peça fora do padrão.');
+        actions.push(
+          mentionsRouteOrPassBy
+            ? 'Aproveite um trajeto que você já faz perto ou de passagem para conferir o modelo/medidas que faltam antes de iniciar a fabricação.'
+            : 'Confirme as medidas ou o modelo original antes de cortar ou produzir, evitando refazer o serviço depois.'
+        );
       }
 
-      if (lower.includes('prazo') || lower.includes('hoje') || lower.includes('amanhã') || lower.includes('amanha') || lower.includes('semana')) {
-        return {
-          title: suggestionTitle,
-          status: 'pendente',
-          dueLabel: 'Prazo próximo',
-          steps: [
-            'Separar o que precisa ficar pronto primeiro do que pode esperar.',
-            'Resolver o ponto que depende de você ou que destrava o restante.',
-            'Definir o primeiro passo simples para começar agora.'
-          ],
-          reply:
-            `Para "${clean}" dentro do prazo:\n\n` +
-            `1. Separe o que precisa ficar pronto primeiro do que pode esperar.\n` +
-            `2. Resolva o ponto que depende de você ou que destrava o restante.\n` +
-            `3. Defina o primeiro passo simples para começar agora.\n\n` +
-            `Quer Aceitar para fazer agora ou Adiar para outro momento?`
-        };
+      if (hasTripOrPlace && mentionsUtilityCheck) {
+        discoveries.push('Checar condições básicas com antecedência evita surpresa na chegada ou viagem à toa.');
+        actions.push(
+          mentionsRouteOrPassBy
+            ? 'Faça uma checagem rápida do que você citou (água, energia, internet ou acesso) quando passar pelo local ou antes do dia de ir.'
+            : 'Separe o que precisa ser conferido ou levado antes do dia de ir para não resolver tudo na correria.'
+        );
       }
+
+      if (mentionsDependency) {
+        discoveries.push('Parte do andamento depende de outra pessoa ou etapa externa, o que pode travar o prazo se ficar para última hora.');
+        actions.push('Confirme o que depende de terceiros o quanto antes para não perder tempo esperando no dia limite.');
+      }
+
+      if (discoveries.length === 0) {
+        if (mentionsMissingInfo || mentionsUtilityCheck) {
+          discoveries.push('Você já identificou pontos que merecem conferência antes da hora.');
+          actions.push(
+            mentionsRouteOrPassBy
+              ? 'Junte o que precisa ser visto no mesmo deslocamento para economizar tempo e ida extra.'
+              : 'Resolva primeiro o ponto que pode gerar atraso ou retrabalho se ficar para depois.'
+          );
+        } else {
+          discoveries.push('Pelo que você contou até aqui, o ponto principal é não deixar o que é crítico para a última hora.');
+          actions.push('Defina qual é a primeira conferência ou providência simples que evita dor de cabeça lá na frente.');
+        }
+      }
+
+      const shortTitle = latestText.trim().length > 68
+        ? latestText.trim().slice(0, 65).trim() + '...'
+        : latestText.trim();
+
+      const replyText =
+        `O que notei: ${discoveries[0]}\n\n` +
+        `Oportunidade de antecipação: ${actions[0]}\n\n` +
+        `Se quiser me contar mais algum detalhe (como prazo, local ou o que já está pronto), podemos afinar. Caso contrário, diga o que você quer fazer com esta sugestão:`;
 
       return {
-        title: suggestionTitle,
-        status: 'pendente',
-        dueLabel: 'Em aberto',
-        steps: [
-          'Deixar claro o que você precisa resolver primeiro nessa situação.',
-          'Separar o que já está pronto do que ainda precisa ser verificado ou feito.',
-          'Escolher um passo pequeno e prático para começar.'
-        ],
-        reply:
-          `Entendi "${clean}". Vamos organizar por partes:\n\n` +
-          `1. Deixe claro o que você precisa resolver primeiro nessa situação.\n` +
-          `2. Separe o que já está pronto do que ainda precisa ser verificado ou feito.\n` +
-          `3. Escolha um passo pequeno e prático para começar.\n\n` +
-          `Quer Aceitar esse passo agora ou Adiar para depois?`
+        kind: 'suggestion',
+        text: replyText,
+        suggestion: {
+          id: String(Date.now()),
+          title: shortTitle,
+          discovery: discoveries[0],
+          action: actions[0],
+          status: 'pendente',
+          dueLabel: 'Aguardando decisão'
+        }
       };
     }
 
@@ -354,24 +316,32 @@
       const item = state.suggestions[idx];
       if (decision === 'aceita') {
         item.status = 'aceita';
-        item.dueLabel = 'Aceita para fazer';
+        item.dueLabel = 'Aceita';
         state.messages.push({
           role: 'assistant',
-          text: `Fechado: aceitei "${item.title}". Qual é a primeira coisa que você quer conferir ou fazer agora?`
+          text: `Certo, você aceitou esta antecipação: "${item.title}". Se quiser, me diga quando pretende fazer isso ou o que vem em seguida.`
         });
         showToast('Sugestão aceita.');
       } else if (decision === 'adiada') {
         item.status = 'adiada';
-        item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada para depois';
+        item.dueLabel = postponeDays > 0 ? `Adiada (+${postponeDays} dias)` : 'Adiada';
         state.messages.push({
           role: 'assistant',
-          text: `Beleza: adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Quando quiser puxar de novo, ela fica salva em Sugestões.`
+          text: `Combinado, adiei "${item.title}" (${item.dueLabel.toLowerCase()}). Ela continua registrada em Sugestões para quando você quiser retomar.`
         });
         showToast(`Sugestão adiada (${item.dueLabel.toLowerCase()}).`);
+      } else if (decision === 'descartada') {
+        item.status = 'descartada';
+        item.dueLabel = 'Descartada';
+        state.messages.push({
+          role: 'assistant',
+          text: `Entendido, descartei "${item.title}". Quer me contar outro detalhe dessa situação ou mudar o foco?`
+        });
+        showToast('Sugestão descartada.');
       } else {
         item.status = 'pendente';
-        item.dueLabel = 'Em aberto';
-        showToast('Decisão removida.');
+        item.dueLabel = 'Aguardando decisão';
+        showToast('Status reaberto.');
       }
 
       saveState();
@@ -388,22 +358,26 @@
 
       try {
         state.messages.push({ role: 'user', text });
-        const plan = buildDetailedPlan(text);
-        const suggestion = {
-          id: String(Date.now()),
-          title: plan.title,
-          status: plan.status,
-          dueLabel: plan.dueLabel,
-          steps: plan.steps,
-          note: plan.steps.join(' • ')
-        };
+        state.situation.rawNotes.push(text);
+        state.situation.turnCount += 1;
 
-        state.messages.push({
-          role: 'assistant',
-          text: plan.reply,
-          suggestionId: suggestion.id
-        });
-        state.suggestions.unshift(suggestion);
+        const combinedNotes = state.situation.rawNotes.join(' ');
+        const result = analyzeSituation(combinedNotes, text);
+
+        if (result.kind === 'suggestion' && result.suggestion) {
+          state.suggestions.unshift(result.suggestion);
+          state.messages.push({
+            role: 'assistant',
+            text: result.text,
+            suggestionId: result.suggestion.id
+          });
+        } else {
+          state.messages.push({
+            role: 'assistant',
+            text: result.text
+          });
+        }
+
         input.value = '';
         saveState();
         render();
@@ -431,14 +405,14 @@
           : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-petroleo-100 text-petroleo-800 hover:bg-petroleo-600 hover:text-white transition-colors';
       btnAceitar.onclick = () => decideSuggestion(suggestion.id, 'aceita');
 
-      const btnAdiarHoje = document.createElement('button');
-      btnAdiarHoje.type = 'button';
-      btnAdiarHoje.textContent = suggestion.status === 'adiada' ? 'Adiada' : 'Adiar';
-      btnAdiarHoje.className =
+      const btnAdiar = document.createElement('button');
+      btnAdiar.type = 'button';
+      btnAdiar.textContent = suggestion.status === 'adiada' ? 'Adiada' : 'Adiar';
+      btnAdiar.className =
         suggestion.status === 'adiada'
           ? 'px-2.5 py-1 rounded-xl text-xs font-medium bg-amber-600 text-white'
           : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-100 transition-colors';
-      btnAdiarHoje.onclick = () => decideSuggestion(suggestion.id, 'adiada', 0);
+      btnAdiar.onclick = () => decideSuggestion(suggestion.id, 'adiada', 0);
 
       const btnAdiarSemana = document.createElement('button');
       btnAdiarSemana.type = 'button';
@@ -446,14 +420,24 @@
       btnAdiarSemana.className = 'px-2 py-1 rounded-xl text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200 hover:bg-areia-200 transition-colors';
       btnAdiarSemana.onclick = () => decideSuggestion(suggestion.id, 'adiada', 7);
 
+      const btnDescartar = document.createElement('button');
+      btnDescartar.type = 'button';
+      btnDescartar.textContent = suggestion.status === 'descartada' ? 'Descartada' : 'Descartar';
+      btnDescartar.className =
+        suggestion.status === 'descartada'
+          ? 'px-2.5 py-1 rounded-xl text-xs font-medium bg-stone-700 text-white'
+          : 'px-2.5 py-1 rounded-xl text-xs font-medium bg-white text-stone-600 border border-areia-300 hover:bg-areia-100 transition-colors';
+      btnDescartar.onclick = () => decideSuggestion(suggestion.id, 'descartada');
+
       box.appendChild(btnAceitar);
-      box.appendChild(btnAdiarHoje);
+      box.appendChild(btnAdiar);
       box.appendChild(btnAdiarSemana);
+      box.appendChild(btnDescartar);
 
       if (suggestion.status !== 'pendente') {
         const btnReset = document.createElement('button');
         btnReset.type = 'button';
-        btnReset.textContent = 'Desfazer';
+        btnReset.textContent = 'Reabrir';
         btnReset.className = 'px-2 py-1 rounded-xl text-xs text-stone-500 hover:text-stone-700';
         btnReset.onclick = () => decideSuggestion(suggestion.id, 'pendente');
         box.appendChild(btnReset);
@@ -478,8 +462,15 @@
         tabChat.className = 'px-3 py-1.5 rounded-xl text-xs font-medium text-stone-600 hover:text-petroleo-800 transition-all';
       }
 
-      ['todas', 'aceita', 'adiada'].forEach((f) => {
-        const mapId = f === 'aceita' ? 'filter-aceitas' : f === 'adiada' ? 'filter-adiadas' : 'filter-todas';
+      ['todas', 'aceita', 'adiada', 'descartada'].forEach((f) => {
+        const mapId =
+          f === 'aceita'
+            ? 'filter-aceitas'
+            : f === 'adiada'
+              ? 'filter-adiadas'
+              : f === 'descartada'
+                ? 'filter-descartadas'
+                : 'filter-todas';
         const el = document.getElementById(mapId);
         if (!el) return;
         el.className =
@@ -488,8 +479,8 @@
             : 'px-2.5 py-1 rounded-full text-xs font-medium bg-areia-100 text-stone-700 border border-areia-200';
       });
 
-      const hasUserHistory = state.messages.some((m) => m.role === 'user' && m.text !== getGreeting());
-      document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasUserHistory && state.messages.length <= 2);
+      const hasUserHistory = state.messages.some((m) => m.role === 'user');
+      document.getElementById('btn-nova-situacao').classList.toggle('hidden', !hasUserHistory);
 
       const badge = document.getElementById('badge-count');
       if (state.suggestions.length > 0) {
@@ -536,7 +527,7 @@
         empty.className = 'rounded-2xl border border-areia-200 bg-white p-4 text-xs text-stone-500';
         empty.textContent =
           state.suggestions.length === 0
-            ? 'Nenhuma sugestão salva ainda. Envie uma situação na aba Conversa para gerar um plano prático.'
+            ? 'Nenhuma sugestão gerada ainda. Conte uma situação na aba Conversa para identificar oportunidades de antecipação.'
             : 'Nenhuma sugestão neste filtro.';
         sugList.appendChild(empty);
       } else {
@@ -552,23 +543,30 @@
           title.textContent = s.title;
 
           const statusBadge = document.createElement('span');
-          statusBadge.textContent = s.dueLabel || 'Em aberto';
+          statusBadge.textContent = s.dueLabel || 'Aguardando decisão';
           statusBadge.className =
             s.status === 'aceita'
               ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-petroleo-100 text-petroleo-800'
               : s.status === 'adiada'
                 ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-900'
-                : 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-areia-100 text-stone-600';
+                : s.status === 'descartada'
+                  ? 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-200 text-stone-700'
+                  : 'shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium bg-areia-100 text-stone-600';
 
           top.appendChild(title);
           top.appendChild(statusBadge);
 
-          const note = document.createElement('div');
-          note.className = 'text-xs text-stone-600 leading-relaxed';
-          note.textContent = s.note;
+          const discovery = document.createElement('div');
+          discovery.className = 'text-xs text-stone-600 leading-relaxed';
+          discovery.textContent = `Descoberta: ${s.discovery}`;
+
+          const action = document.createElement('div');
+          action.className = 'text-xs text-stone-800 leading-relaxed';
+          action.textContent = `Antecipação: ${s.action}`;
 
           card.appendChild(top);
-          card.appendChild(note);
+          card.appendChild(discovery);
+          card.appendChild(action);
           card.appendChild(createDecisionButtons(s));
           sugList.appendChild(card);
         });
